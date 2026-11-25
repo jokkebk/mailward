@@ -3,7 +3,7 @@
   import ActionToggle from './v3/ActionToggle.svelte';
   import Icon, { type IconName } from './v3/Icon.svelte';
   import {
-    APPLIED_LABEL, ATTENTION_LABEL, CATEGORY_SINGULAR, choiceOf, formatWhen, parseSender, percent, receivedAt,
+    APPLIED_LABEL, ATTENTION_LABEL, CATEGORY_SINGULAR, choiceOf, formatWhen, lunaChoice, parseSender, percent, receivedAt,
     reasonSentence, rowTags, ruleIcon, snippet, suggestionOf, tier, type Choice, type SectionKey
   } from '$lib/v3/review';
 
@@ -41,6 +41,7 @@
   const subdued = $derived((section === 'trash' || section === 'archive') && bars === 0);
   const tags = $derived(section ? rowTags(item, section) : []);
   const suggestion = $derived(suggestionOf(item));
+  const luna = $derived(section ? lunaChoice(item) : null);
   const choice = $derived(choiceOf(draft));
   const a = $derived(item.answers);
   const signalTitle = $derived(a
@@ -117,7 +118,8 @@
           <button class="undo" onclick={() => onUndo(item.review_action_id!)}><Icon name="undo" size={12} /> Undo</button>
         {/if}
       {:else}
-        <ActionToggle label={`Decision for ${subject}`} value={choice} suggested={suggestion?.choice ?? null} firm={suggestion?.firm ?? true} onSelect={onChoose} />
+        <ActionToggle label={`Decision for ${subject}`} value={choice} suggested={suggestion?.choice ?? null} firm={suggestion?.firm ?? true}
+          alt={luna} altNote={item.second_opinion ? `${percent(item.second_opinion.p)}${item.second_opinion.note ? ` · ${item.second_opinion.note}` : ''}` : ''} onSelect={onChoose} />
       {/if}
     </div>
   </div>

@@ -23,14 +23,16 @@ export const SECTIONS: SectionDef[] = [
   { key: 'trash', title: 'Trash', hint: 'No attention needed and nothing worth keeping', bulk: 'trash' }
 ];
 
-/**
- * "Trash all 34", "Trash remaining 20" once some rows have their own decision,
- * or "Trash 5 of 7" when undecided rows tagged Check this are held back.
- */
-export function bulkLabel(action: Handling, n: number, all: boolean, of?: number): string {
-  if (!all && of) return action === 'label_todo' ? `Mark ${n} of ${of} TODO` : `${ACTION_LABEL[action]} ${n} of ${of}`;
+/** "Trash all 34", or "Trash remaining 20" once some rows have their own decision. */
+export function bulkLabel(action: Handling, n: number, all: boolean): string {
   const scope = all ? 'all' : 'remaining';
   return action === 'label_todo' ? `Mark ${scope} ${n} TODO` : `${ACTION_LABEL[action]} ${scope} ${n}`;
+}
+
+/** "Trash 25 agreed": only rows where nothing asks for a closer look. Null action: mixed choices. */
+export function agreedLabel(action: Handling | null, n: number): string {
+  if (!action) return `Accept ${n} agreed`;
+  return action === 'label_todo' ? `Mark ${n} agreed TODO` : `${ACTION_LABEL[action]} ${n} agreed`;
 }
 
 export const ACTION_LABEL: Record<Choice, string> = { label_todo: 'TODO', archive: 'Archive', trash: 'Trash', leave: 'Leave', done: 'Done' };
@@ -76,30 +78,56 @@ export function suggestionOf(item: ReviewItem): { choice: Handling; firm: boolea
   return null;
 }
 
-// ── Check this ──────────────────────────────────────────────────────────────
-// Rows headed out of the inbox that carry evidence the sender matters. They keep
-// their proposal, but bulk accept passes them by so each gets a look.
+// ── Jev and Luna ────────────────────────────────────────────────────────────
+// Jev proposes; Luna, when configured, independently picks a handling for the
+// same row. Agreement can be accepted in bulk. Disagreement, or evidence that
+// the sender matters on mail headed out of the inbox, asks for a closer look.
+// Recipe matches are deterministic and have one voice only.
+
+/** Luna's four choices as handlings: todo and read both mean TODO. */
+export const LUNA_HANDLING: Record<string, Handling> = { todo: 'label_todo', read: 'label_todo', archive: 'archive', trash: 'trash' };
+
+/** Jev's proposal or leaning, if it moves the mail anywhere. */
+export function jevChoice(item: ReviewItem): Handling | null {
+  const s = suggestionOf(item);
+  return s && s.choice !== 'leave' ? s.choice : null;
+}
+
+/** Luna's choice when it is confident enough to count. */
+export function lunaChoice(item: ReviewItem): Handling | null {
+  const o = item.second_opinion;
+  return o?.kind === 'handling' && o.confident && item.assessment_source !== 'rule' ? LUNA_HANDLING[o.verdict] ?? null : null;
+}
+
+export type Agreement = 'agree' | 'conflict' | 'jev' | 'luna' | 'none';
+export function agreementOf(item: ReviewItem): Agreement {
+  const j = jevChoice(item), l = lunaChoice(item);
+  if (j && l) return j === l ? 'agree' : 'conflict';
+  return j ? 'jev' : l ? 'luna' : 'none';
+}
 
 const CLEARING: SectionKey[] = ['show_me', 'archive', 'trash'];
 
-/** Why a clearing row deserves a look; empty when it does not. */
-export function checkReasons(item: ReviewItem, section: SectionKey | null = sectionOf(item)): string[] {
-  if (!section || !CLEARING.includes(section)) return [];
-  const reasons = (item.signals ?? []).map((s) => s.text);
-  const luna = item.second_opinion;
-  if (luna?.kind === 'clearing' && luna.flagged) reasons.push(`Luna: ${luna.note || 'worth a look'} (${percent(luna.p)})`);
-  return reasons;
+/** Relationship signals that matter here: on Jev-assessed mail headed out of the inbox. */
+export function signalReasons(item: ReviewItem, section: SectionKey | null = sectionOf(item)): string[] {
+  if (!section || !CLEARING.includes(section) || item.assessment_source === 'rule') return [];
+  return (item.signals ?? []).map((s) => s.text);
 }
 
-// Luna's suggestion for undecided rows orders them: TODO is the strongest
-// signal that a row needs the reviewer, Trash the weakest.
-const LUNA_RANK: Record<string, number> = { todo: 0, read: 1, archive: 2, trash: 3 };
-const LUNA_LABEL: Record<string, string> = { todo: 'TODO', read: 'Read', archive: 'Archive', trash: 'Trash' };
-const lunaRank = (item: ReviewItem) => (item.second_opinion?.kind === 'decision' ? LUNA_RANK[item.second_opinion.verdict] ?? 4 : 4);
-export const needsCheck = (item: ReviewItem, section: SectionKey | null = sectionOf(item)) => checkReasons(item, section).length > 0;
+/** Rows with a firm proposal that still deserve a look before bulk handling. */
+export const lookCloser = (item: ReviewItem, section: SectionKey | null = sectionOf(item)) =>
+  !!suggestionOf(item)?.firm && (agreementOf(item) === 'conflict' || signalReasons(item, section).length > 0);
 
-/** Rows a section or group bulk accept may decide: firm proposals not flagged for a look. */
-export const bulkEligible = (item: ReviewItem) => !!suggestionOf(item)?.firm && !needsCheck(item);
+/**
+ * What a bulk accept marks this row with, or null to leave it for the reviewer.
+ * "All" takes every firm proposal; "agreed" skips rows that need a closer look.
+ * Rows Jev could not settle count only where Luna agrees with Jev's leaning.
+ */
+export function bulkChoiceOf(item: ReviewItem, agreedOnly: boolean): Handling | null {
+  const s = suggestionOf(item);
+  if (s?.firm) return agreedOnly && lookCloser(item) ? null : s.choice;
+  return agreementOf(item) === 'agree' ? jevChoice(item) : null;
+}
 
 export function kindFor(item: ReviewItem, disposition: Handling): ReviewKind {
   if (disposition === 'leave') return 'skip';
@@ -153,8 +181,7 @@ export function receivedAt(item: ReviewItem): number {
 
 function byImportance(section: SectionKey) {
   return (a: ReviewItem, b: ReviewItem) =>
-    Number(needsCheck(b, section)) - Number(needsCheck(a, section)) ||
-    (section === 'decision' ? lunaRank(a) - lunaRank(b) || (b.second_opinion?.p ?? 0) - (a.second_opinion?.p ?? 0) : 0) || weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
+    Number(lookCloser(b, section)) - Number(lookCloser(a, section)) || weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
 }
 
 // ── Sections and category groups ────────────────────────────────────────────
@@ -163,21 +190,27 @@ export interface Subgroup {
   key: string;
   title: string;
   hint: string | null;
-  icon: Category | 'calendar' | 'zap';
+  icon: Category | 'calendar' | 'zap' | 'split' | 'check';
   rule: boolean;
   rows: ReviewItem[];
+  /** Handling the group's own bulk button marks, or null for none. */
+  bulk: Handling | null;
 }
 
 export interface SectionView {
   def: SectionDef;
   rows: ReviewItem[];
-  /** Category groups, only for cleanup sections where Jev's category helps scanning. */
+  /** Category groups for Archive and Trash; Jev/Luna bands for Needs a decision. */
   groups: Subgroup[] | null;
 }
 
-function subgroupsOf(rows: ReviewItem[], section: SectionKey): Subgroup[] {
+const LOOK_CLOSER = { title: 'Look closer', hint: 'Jev and Luna disagree, or you have written to the sender' };
+
+function subgroupsOf(rows: ReviewItem[], section: SectionKey, bulk: Handling | null): Subgroup[] {
   const map = new Map<string, Subgroup>();
+  const look: Subgroup = { key: 'look', ...LOOK_CLOSER, icon: 'split', rule: false, rows: [], bulk: null };
   for (const row of rows) {
+    if (lookCloser(row, section)) { look.rows.push(row); continue; }
     const ruleKey = row.assessment_source === 'rule' ? row.deterministic_rule ?? 'rule' : null;
     const category = row.answers?.category.choice ?? 'other';
     const key = ruleKey ? `rule:${ruleKey}` : category;
@@ -187,7 +220,7 @@ function subgroupsOf(rows: ReviewItem[], section: SectionKey): Subgroup[] {
         key, rule: !!ruleKey, rows: [],
         title: rule?.title ?? CATEGORY_LABEL[category],
         hint: rule ? `${rule.hint ?? ''}${rule.hint ? ' · ' : ''}recipe v${row.deterministic_version ?? 1}` : null,
-        icon: ruleKey ? ruleIcon(ruleKey) : category
+        icon: ruleKey ? ruleIcon(ruleKey) : category, bulk
       });
     }
     map.get(key)!.rows.push(row);
@@ -195,15 +228,40 @@ function subgroupsOf(rows: ReviewItem[], section: SectionKey): Subgroup[] {
   // Groups follow their most important member, so a risky trash candidate
   // surfaces its whole category first. Rule matches trail Jev-assessed mail.
   const top = (g: Subgroup) => weight(g.rows[0], section);
-  const flagged = (g: Subgroup) => Number(g.rows.some((r) => needsCheck(r, section)));
-  return [...map.values()].sort((a, b) => flagged(b) - flagged(a) || Number(a.rule) - Number(b.rule) || top(b) - top(a) || b.rows.length - a.rows.length || a.key.localeCompare(b.key));
+  const groups = [...map.values()].sort((a, b) => Number(a.rule) - Number(b.rule) || top(b) - top(a) || b.rows.length - a.rows.length || a.key.localeCompare(b.key));
+  return look.rows.length ? [look, ...groups] : groups;
+}
+
+// Needs a decision: one band per (Jev, Luna) pair. Bands where either voice
+// says TODO come first, Trash-only last; agreement before disagreement.
+const BAND_RANK: Record<string, number> = { label_todo: 0, archive: 1, trash: 2 };
+const voice = (h: Handling | null) => (h ? ACTION_LABEL[h] : null);
+export function bandsOf(rows: ReviewItem[]): Subgroup[] {
+  const map = new Map<string, Subgroup & { order: number[] }>();
+  for (const row of rows) {
+    const j = jevChoice(row), l = lunaChoice(row), agreement = agreementOf(row);
+    const key = `${j ?? '-'}|${l ?? '-'}`;
+    if (!map.has(key)) {
+      const ranks = [j, l].filter(Boolean).map((h) => BAND_RANK[h!]);
+      const title = agreement === 'agree' ? `Both say ${voice(j)}` : agreement === 'conflict' ? `Jev ${voice(j)} · Luna ${voice(l)}`
+        : agreement === 'jev' ? `Jev leans ${voice(j)}` : agreement === 'luna' ? `Luna says ${voice(l)}` : 'No suggestion';
+      const hint = agreement === 'agree' ? 'Jev was unsure; Luna agrees with its leaning' : agreement === 'conflict' ? 'They disagree, so look closer' : null;
+      map.set(key, { key: `band:${key}`, title, hint, icon: agreement === 'agree' ? 'check' : agreement === 'conflict' ? 'split' : 'other', rule: false, rows: [],
+        bulk: agreement === 'agree' ? j : null, order: [ranks.length ? Math.min(...ranks) : 9, ranks.length ? Math.max(...ranks) : 9, agreement === 'agree' ? 0 : 1] });
+    }
+    map.get(key)!.rows.push(row);
+  }
+  const cmp = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  return [...map.values()].sort((a, b) => cmp(a.order, b.order) || a.key.localeCompare(b.key)).map(({ order, ...g }) => g);
 }
 
 export function buildSections(items: ReviewItem[]): { sections: SectionView[]; reviewed: ReviewItem[] } {
   const live = items.filter((i) => !i.review_kind);
   const sections = SECTIONS.map((def) => {
     const rows = live.filter((i) => sectionOf(i) === def.key).sort(byImportance(def.key));
-    return { def, rows, groups: def.key === 'archive' || def.key === 'trash' ? subgroupsOf(rows, def.key) : null };
+    const groups = def.key === 'archive' || def.key === 'trash' ? subgroupsOf(rows, def.key, def.bulk)
+      : def.key === 'decision' && rows.some((r) => lunaChoice(r)) ? bandsOf(rows) : null;
+    return { def, rows: groups ? groups.flatMap((g) => g.rows) : rows, groups };
   });
   const order: Record<string, number> = { label_todo: 0, archive: 1, trash: 2, leave: 3 };
   const reviewed = items.filter((i) => i.review_kind).sort((a, b) =>
@@ -287,8 +345,7 @@ export function reasonSentence(item: ReviewItem): string {
 /** Short tags explaining a row beyond its section; empty for the ordinary case. */
 export function rowTags(item: ReviewItem, section: SectionKey): { text: string; tone: 'warn' | 'time' | 'muted'; title?: string }[] {
   const tags: { text: string; tone: 'warn' | 'time' | 'muted'; title?: string }[] = [];
-  const check = checkReasons(item, section);
-  if (check.length) tags.push({ text: 'Check this', tone: 'warn', title: check.join(' · ') });
+  for (const reason of signalReasons(item, section)) tags.push({ text: reason.replace(/^You've written to them/, 'Written to').replace(/^You've replied/, 'Replied'), tone: 'warn', title: reason });
   if (item.status === 'unresolved') {
     const gap = item.reason.match(/^Needs (.+)$/)?.[1];
     tags.push({ text: UNRESOLVED_LABEL[item.reason] ?? (gap ? GAP_LABEL[gap] ?? item.reason : item.reason), tone: 'warn', title: item.error ? `${item.reason}: ${item.error}` : item.reason });
@@ -296,9 +353,6 @@ export function rowTags(item: ReviewItem, section: SectionKey): { text: string; 
     const gap = item.reason.match(/· needs (.+)$/)?.[1];
     if (gap) tags.push({ text: GAP_LABEL[gap] ?? `Needs ${gap}`, tone: 'warn', title: item.reason });
   }
-  const luna = item.second_opinion;
-  if (section === 'decision' && luna?.kind === 'decision' && LUNA_LABEL[luna.verdict])
-    tags.push({ text: `Luna: ${LUNA_LABEL[luna.verdict]}`, tone: 'muted', title: `Luna suggests ${LUNA_LABEL[luna.verdict]} (${percent(luna.p)})${luna.note ? ` · ${luna.note}` : ''}` });
   const u = item.answers?.urgency.score ?? 0;
   if (section !== 'archive' && section !== 'trash' && item.answers?.attention.choice !== 'none') {
     if (u >= 2.25) tags.push({ text: 'Urgent', tone: 'time', title: `Urgency ${u.toFixed(1)} of 3` });

@@ -1,5 +1,6 @@
+import { jevChoice, lunaChoice } from '../../v3/review';
 import type { Database } from 'bun:sqlite';
-import type { Assessment, Handling, Representation } from '$lib/types/v3';
+import type { Assessment, Handling, Representation, ReviewItem } from '$lib/types/v3';
 
 interface ReviewRow {
   assessment_id: string; policy_id: string; version_no: number; rubric_version: number;
@@ -84,38 +85,39 @@ export function weeklyPacket(db: Database, accountId: string, since: number, lim
 }
 
 /**
- * How Luna's second look compared with what the reviewer did. A clearing row
- * counts as kept when the reviewer did not clear it as proposed (TODO, Leave,
- * Done, or Archive instead of Trash). Precision is kept flags over reviewed flags.
+ * Jev and Luna against what the reviewer did, on reviewed Jev-assessed rows that
+ * had a confident Luna choice. Done counts as TODO (the mail needed attention).
  */
 export function secondOpinionStats(db: Database, accountId: string, since: number) {
-  const rows = db.query(`SELECT o.kind, o.verdict, o.flagged, o.model, a.lane, a.proposed_action, a.final_action, r.kind AS review_kind, r.disposition, r.final_disposition
-    FROM v3_reviews r JOIN v3_second_opinions o ON o.assessment_id = r.assessment_id AND o.run_id = r.run_id
-    JOIN v3_assessments a ON a.id = r.assessment_id WHERE r.account_id = ? AND r.created_at >= ?`).all(accountId, since) as
-    { kind: string; verdict: string; flagged: number; model: string; lane: string; proposed_action: string; final_action: string; review_kind: string; disposition: string; final_disposition: string | null }[];
+  const rows = db.query(`SELECT o.verdict, o.p, o.threshold, o.model, a.lane, a.status, a.proposed_action, a.final_action, a.answers, a.assessment_source,
+    r.kind AS review_kind, r.disposition, r.final_disposition
+    FROM v3_reviews r JOIN v3_second_opinions o ON o.assessment_id = r.assessment_id AND o.run_id = r.run_id AND o.kind = 'handling'
+    JOIN v3_assessments a ON a.id = r.assessment_id WHERE r.account_id = ? AND r.created_at >= ?`).all(accountId, since) as any[];
   const pct = (a: number, b: number) => (b ? Math.round(a / b * 1000) / 10 : null);
-  const clearing = { flagged: 0, flaggedKept: 0, checkUnflagged: 0, checkUnflaggedKept: 0, fine: 0, fineKept: 0, precisionPct: null as number | null, missedPct: null as number | null };
-  const decision = { suggested: 0, matched: 0, agreementPct: null as number | null, matrix: {} as Record<string, number> };
+  const out = { models: [...new Set(rows.map((r) => r.model as string))], compared: 0, jevMatched: 0, lunaMatched: 0,
+    agree: { n: 0, matched: 0 }, conflict: { n: 0, sidedJev: 0, sidedLuna: 0, neither: 0, matrix: {} as Record<string, number> },
+    jevMatchedPct: null as number | null, lunaMatchedPct: null as number | null, agreedMatchedPct: null as number | null };
   for (const row of rows) {
-    const target = row.review_kind === 'done' ? row.final_disposition ?? 'leave' : row.disposition;
-    if (row.kind === 'clearing') {
-      const proposed = row.lane === 'show_me' ? row.final_action : row.proposed_action;
-      const kept = row.review_kind === 'done' || target === 'label_todo' || target === 'leave' || (proposed === 'trash' && target === 'archive');
-      if (row.flagged) { clearing.flagged++; if (kept) clearing.flaggedKept++; }
-      else if (row.verdict === 'check') { clearing.checkUnflagged++; if (kept) clearing.checkUnflaggedKept++; }
-      else { clearing.fine++; if (kept) clearing.fineKept++; }
-    } else {
-      const suggested = row.verdict === 'todo' || row.verdict === 'read' ? 'label_todo' : row.verdict;
-      const actual = row.review_kind === 'done' ? 'label_todo' : target;
-      decision.suggested++;
-      if (suggested === actual) decision.matched++;
-      decision.matrix[`${row.verdict} → ${actual}`] = (decision.matrix[`${row.verdict} → ${actual}`] ?? 0) + 1;
+    const item = { ...row, answers: row.answers ? JSON.parse(row.answers) : null,
+      second_opinion: { kind: 'handling', verdict: row.verdict, p: row.p, note: null, confident: row.p >= (row.threshold ?? .6), model: row.model } } as ReviewItem;
+    const jev = jevChoice(item), luna = lunaChoice(item);
+    if (!jev || !luna || row.review_kind === 'skip') continue;
+    const actual = row.review_kind === 'done' ? 'label_todo' : row.disposition;
+    out.compared++;
+    if (jev === actual) out.jevMatched++;
+    if (luna === actual) out.lunaMatched++;
+    if (jev === luna) { out.agree.n++; if (jev === actual) out.agree.matched++; }
+    else {
+      out.conflict.n++;
+      if (jev === actual) out.conflict.sidedJev++; else if (luna === actual) out.conflict.sidedLuna++; else out.conflict.neither++;
+      const key = `jev ${jev} / luna ${luna} → ${actual}`;
+      out.conflict.matrix[key] = (out.conflict.matrix[key] ?? 0) + 1;
     }
   }
-  clearing.precisionPct = pct(clearing.flaggedKept, clearing.flagged);
-  clearing.missedPct = pct(clearing.fineKept, clearing.fine);
-  decision.agreementPct = pct(decision.matched, decision.suggested);
-  return { models: [...new Set(rows.map((r) => r.model))], clearing, decision };
+  out.jevMatchedPct = pct(out.jevMatched, out.compared);
+  out.lunaMatchedPct = pct(out.lunaMatched, out.compared);
+  out.agreedMatchedPct = pct(out.agree.matched, out.agree.n);
+  return out;
 }
 
 /** Exact stored evidence, account-scoped; no Gmail or model calls. */

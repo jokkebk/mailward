@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = 'conversation' | 'notification' | 'newsletter' | 'sales' | 'transaction' | 'other' | 'calendar' | 'paperclip' | 'chevron' | 'external' | 'refresh' | 'check' | 'undo'
+  export type IconName = 'conversation' | 'notification' | 'newsletter' | 'sales' | 'transaction' | 'other' | 'calendar' | 'paperclip' | 'chevron' | 'external' | 'refresh' | 'check' | 'undo' | 'split'
     | 'gear' | 'plus' | 'up' | 'down' | 'close' | 'zap' | 'book' | 'clock' | 'cpu' | 'arrow' | 'back';
 </script>
 
@@ -20,6 +20,7 @@
   {:else if name === 'external'}<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
   {:else if name === 'refresh'}<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />
   {:else if name === 'check'}<path d="M20 6 9 17l-5-5" />
+  {:else if name === 'split'}<path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.83L3 3M21 3l-7.83 7.83" />
   {:else if name === 'undo'}<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
   {:else if name === 'gear'}<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.6a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.6a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2Z" /><circle cx="12" cy="12" r="3" />
   {:else if name === 'plus'}<path d="M12 5v14M5 12h14" />

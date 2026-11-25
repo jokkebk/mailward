@@ -11,11 +11,14 @@
 <script lang="ts">
   import { ACTION_LABEL } from '$lib/v3/review';
 
-  let { value, suggested = null, firm = true, options = ALL_CHOICES, label, small = false, shortcuts = true, onSelect }: {
+  let { value, suggested = null, firm = true, alt = null, altNote = '', options = ALL_CHOICES, label, small = false, shortcuts = true, onSelect }: {
     value: Choice | null;
     /** Jev's proposal (firm) or unconfirmed leaning (not firm). */
     suggested?: Choice | null;
     firm?: boolean;
+    /** Luna's independent choice, marked with a dot; on Jev's ring it means both agree. */
+    alt?: Choice | null;
+    altNote?: string;
     options?: Choice[];
     label: string;
     small?: boolean;
@@ -26,7 +29,8 @@
 
   function title(option: Choice) {
     const hint = suggested === option ? (firm ? ' · Jev suggests this' : ' · Jev leans this way but is unsure') : '';
-    return `${HELP[option]}${hint}${shortcuts ? ` (${SHORTCUT[option]})` : ''}`;
+    const luna = alt === option ? ` · Luna suggests this${altNote ? ` (${altNote})` : ''}` : '';
+    return `${HELP[option]}${hint}${luna}${shortcuts ? ` (${SHORTCUT[option]})` : ''}`;
   }
 </script>
 
@@ -40,6 +44,7 @@
       class:on={value === option}
       class:suggested={suggested === option && firm}
       class:leaning={suggested === option && !firm}
+      class:alt={alt === option}
       title={title(option)}
       onclick={(e) => { e.stopPropagation(); onSelect(value === option ? null : option); }}
     >{ACTION_LABEL[option]}</button>
@@ -87,6 +92,9 @@
   .opt.on, .opt.on:hover { background: var(--c); color: #fff; font-weight: 650; box-shadow: none; border-left-color: var(--c); }
   .opt.on + .opt { border-left-color: var(--c); }
   .opt.on.leaning::after { display: none; }
+  /* Luna's choice: a dot in the corner. On Jev's ring it reads as both agreeing. */
+  .opt.alt::before { content: ''; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
+  .opt.alt.on::before { background: #fff; }
   .small .opt { height: 20px; min-width: 0; font-size: 11px; padding: 0 .55rem; }
   @media (max-width: 720px) {
     .toggle { width: 100%; }

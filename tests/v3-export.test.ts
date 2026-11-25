@@ -27,7 +27,7 @@ function fixture() {
   sqlite.query("INSERT INTO v3_run_items VALUES ('r','a1')").run();
   sqlite.query(`INSERT INTO v3_signals VALUES ('r','a1',?,1)`).run(JSON.stringify([{ kind: 'sent_to', count: 4, text: 'SECRET signal text' }]));
   sqlite.query(`INSERT INTO v3_second_opinions (id,account_id,run_id,assessment_id,kind,model,prompt_version,verdict,p,note,flagged,threshold,created_at)
-    VALUES ('o','me@example.test','r','a1','clearing','gpt-6-luna',1,'check',.93,'SECRET NOTE',1,.8,1)`).run();
+    VALUES ('o','me@example.test','r','a1','handling','gpt-6-luna',2,'read',.93,'SECRET NOTE',1,.6,1)`).run();
   sqlite.query(`INSERT INTO v3_reviews (id,account_id,assessment_id,run_id,actor,kind,disposition,final_disposition,chip,note,execution_status,created_at)
     VALUES ('v','me@example.test','a1','r','human','done','leave','archive','other_owner','SECRET REVIEW NOTE','applied',?)`).run(Date.parse('2026-11-25T08:00:00Z'));
   return sqlite;
@@ -37,7 +37,7 @@ describe('review-state export', () => {
   test('carries structure and decisions for the latest run, never content', () => {
     const data = buildReviewExport(fixture(), Date.parse('2026-11-25T09:00:00Z'));
     expect(JSON.stringify(data)).not.toContain('SECRET');
-    expect(data).toMatchObject({ schema: 'mailward.review-state/1', generatedAt: '2026-11-25T09:00:00.000Z' });
+    expect(data).toMatchObject({ schema: 'mailward.review-state/2', generatedAt: '2026-11-25T09:00:00.000Z' });
     expect(data.accounts).toHaveLength(1);
     expect(data.accounts[0].run).toEqual({ id: 'r', status: 'completed', startedAt: '1970-01-01T00:00:00.010Z', endedAt: '1970-01-01T00:00:00.020Z', followUp: null });
     const [thread] = data.accounts[0].threads;
@@ -48,7 +48,9 @@ describe('review-state export', () => {
       jev: { category: 'conversation', attention: 'none', retention: 'disposable', urgency: 0.4, relevance: 1.2, gap: 'sufficient' },
       sender: { address: 'maria@northwind.test', domain: 'northwind.test' },
       signals: [{ kind: 'sent_to', count: 4 }],
-      secondOpinion: { kind: 'clearing', verdict: 'check', p: .93, flagged: true, model: 'gpt-6-luna' }
+      jevChoice: 'trash',
+      luna: { verdict: 'read', p: .93, confident: true, choice: 'label_todo', model: 'gpt-6-luna' },
+      agreement: 'conflict'
     });
     expect(thread.jev!.attentionP.none).toBe(.9);
     expect([...thread.subject]).toHaveLength(80);
@@ -61,7 +63,7 @@ describe('review-state export', () => {
     const dir = mkdtempSync(`${tmpdir()}/mw-export-`);
     const path = `${dir}/nested/review-state.json`;
     expect(writeReviewExport(fixture(), path)).toBe(true);
-    expect(JSON.parse(readFileSync(path, 'utf8')).schema).toBe('mailward.review-state/1');
+    expect(JSON.parse(readFileSync(path, 'utf8')).schema).toBe('mailward.review-state/2');
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(readdirSync(`${dir}/nested`)).toEqual(['review-state.json']);
   });

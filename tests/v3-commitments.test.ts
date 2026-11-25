@@ -73,7 +73,7 @@ describe('commitment scan', () => {
     gmail.fetched.push(id);
     return { data: { payload: { mimeType: 'text/plain', headers: [{ name: 'Subject', value: `Re: ${id}` }], body: { data: Buffer.from(bodies[id]).toString('base64url') } } } };
   } } } };
-  const config = { apiKey: 'k', model: 'gpt-6-luna', threshold: .8, maxFlagsPer70: 3 };
+  const config = { apiKey: 'k', model: 'gpt-6-luna', threshold: .6 };
 
   test('reads only recent, unquoted sent text once and stores paraphrases', async () => {
     const sqlite = setup();

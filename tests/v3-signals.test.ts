@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { addressesOf, sentInThread, sentToCount, syncSentMail, type SentGmail } from '../src/lib/server/v3/sent';
 import { authenticatedFor, computeSignals, loadContextPack, parseAuthResults, recordSignals, type SignalLookups } from '../src/lib/server/v3/signals';
-import { buildSections, bulkEligible, needsCheck, rowTags } from '../src/lib/v3/review';
+import { agreedLabel, buildSections, bulkChoiceOf, bulkLabel, lookCloser, rowTags } from '../src/lib/v3/review';
 import type { ReviewItem } from '../src/lib/types/v3';
 
 function database() {
@@ -125,7 +125,7 @@ describe('relationship signals', () => {
   });
 });
 
-describe('Check this on the review page', () => {
+describe('relationship signals on the review page', () => {
   let n = 0;
   const row = (over: Partial<ReviewItem>): ReviewItem => ({
     id: `c${++n}`, thread_id: `t${n}`, representation: { version: 3, threadId: `t${n}`, messageIds: [], omittedUnread: 0, historyNotFetched: true, unavailable: [], messages: [{ from: 'x@y.test', subject: 'S', date: '', body: '' } as any] },
@@ -134,29 +134,32 @@ describe('Check this on the review page', () => {
   });
   const signal = [{ kind: 'sent_to' as const, count: 4, text: "You've written to them 4×" }];
 
-  test('flags only rows headed out of the inbox, and bulk accept passes them by', () => {
+  test('count only on Jev-assessed mail headed out of the inbox; Trash all still takes them', () => {
     const flagged = row({ signals: signal });
     const plain = row({});
     const todo = row({ lane: 'needs_action', proposed_action: 'label_todo', signals: signal });
-    expect([needsCheck(flagged), needsCheck(plain), needsCheck(todo)]).toEqual([true, false, false]);
-    expect([bulkEligible(flagged), bulkEligible(plain), bulkEligible(todo)]).toEqual([false, true, true]);
-    expect(rowTags(flagged, 'trash')[0]).toEqual({ text: 'Check this', tone: 'warn', title: "You've written to them 4×" });
+    const recipe = row({ assessment_source: 'rule', signals: signal });
+    expect([flagged, plain, todo, recipe].map((r) => lookCloser(r))).toEqual([true, false, false, false]);
+    expect([flagged, plain, todo, recipe].map((r) => bulkChoiceOf(r, true))).toEqual([null, 'trash', 'label_todo', 'trash']);
+    expect(bulkChoiceOf(flagged, false)).toBe('trash');
+    expect(rowTags(flagged, 'trash')[0]).toEqual({ text: 'Written to 4×', tone: 'warn', title: "You've written to them 4×" });
     expect(rowTags(todo, 'needs_action')).toEqual([]);
   });
 
-  test('flagged rows and their group lead the section', () => {
+  test('rows to look at lead Trash in their own group', () => {
     const answers = (category: string) => ({ category: { choice: category }, attention: { choice: 'none' }, urgency: { score: 0 }, relevance: { score: 0 } }) as any;
     const sales = row({ answers: answers('sales'), signals: signal });
     const noise = row({ answers: answers('notification'), priority: 9 });
     const trash = buildSections([noise, sales]).sections.find((s) => s.def.key === 'trash')!;
+    expect(trash.groups!.map((g) => [g.key, g.bulk])).toEqual([['look', null], ['notification', 'trash']]);
     expect(trash.rows.map((r) => r.id)).toEqual([sales.id, noise.id]);
-    expect(trash.groups!.map((g) => g.key)).toEqual(['sales', 'notification']);
   });
-});
 
-test('bulk labels say when flagged rows are held back', async () => {
-  const { bulkLabel } = await import('../src/lib/v3/review');
-  expect(bulkLabel('trash', 5, false, 7)).toBe('Trash 5 of 7');
-  expect(bulkLabel('trash', 5, false)).toBe('Trash remaining 5');
-  expect(bulkLabel('archive', 3, true, 3)).toBe('Archive all 3');
+  test('bulk labels', () => {
+    expect(bulkLabel('trash', 5, false)).toBe('Trash remaining 5');
+    expect(bulkLabel('archive', 3, true)).toBe('Archive all 3');
+    expect(agreedLabel('trash', 25)).toBe('Trash 25 agreed');
+    expect(agreedLabel('label_todo', 2)).toBe('Mark 2 agreed TODO');
+    expect(agreedLabel(null, 3)).toBe('Accept 3 agreed');
+  });
 });

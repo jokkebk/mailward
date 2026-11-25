@@ -56,7 +56,7 @@ export function listRun(accountId: string, runId?: string) {
     const items = sqlite.query(`SELECT a.*, r.kind AS review_kind, r.disposition AS review_disposition, r.action_id AS review_action_id,
       r.execution_status, r.error AS review_error, r.final_disposition AS review_final_disposition, r.chip AS review_chip,
       x.status AS action_status, sg.signals AS signals_json,
-      so.kind AS so_kind, so.verdict AS so_verdict, so.p AS so_p, so.note AS so_note, so.flagged AS so_flagged, so.model AS so_model FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
+      so.kind AS so_kind, so.verdict AS so_verdict, so.p AS so_p, so.note AS so_note, so.threshold AS so_threshold, so.model AS so_model FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
       LEFT JOIN v3_reviews r ON r.assessment_id = a.id LEFT JOIN actions x ON x.id = r.action_id
       LEFT JOIN v3_signals sg ON sg.run_id = i.run_id AND sg.assessment_id = a.id
       LEFT JOIN v3_second_opinions so ON so.run_id = i.run_id AND so.assessment_id = a.id
@@ -71,8 +71,8 @@ export function listRun(accountId: string, runId?: string) {
     const recipes = new Map((sqlite.query('SELECT key, version, spec FROM v3_recipes WHERE account_id = ?').all(accountId) as { key: string; version: number; spec: string }[])
       .map((r) => { const spec = parse<{ title: string; description?: string }>(r.spec); return [`${r.key}@${r.version}`, { title: spec.title, description: spec.description ?? null }]; }));
     return { run, policy: assessedPolicy ?? policy, setupNeeded: !policy, replay, calls, steps,
-      items: items.map(({ signals_json, so_kind, so_verdict, so_p, so_note, so_flagged, so_model, ...a }) => ({ ...a,
-        signals: signals_json ? parse(signals_json) : [], second_opinion: opinionOf({ so_kind, so_verdict, so_p, so_note, so_flagged, so_model }), representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
+      items: items.map(({ signals_json, so_kind, so_verdict, so_p, so_note, so_threshold, so_model, ...a }) => ({ ...a,
+        signals: signals_json ? parse(signals_json) : [], second_opinion: opinionOf({ so_kind, so_verdict, so_p, so_note, so_threshold, so_model }), representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
         ...(a.assessment_source === 'rule' ? { rule_title: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.title ?? null, rule_description: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.description ?? null } : {}) })) };
   } finally { sqlite.close(); }
 }
@@ -248,7 +248,7 @@ async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGm
       }),
       luna && stage('v3_second_opinion', async () => {
         const result = await secondOpinion(sqlite, accountId, runId, luna);
-        return { total: result.flagged, errors: result.errors };
+        return { total: result.conflicts, errors: result.errors };
       }),
       luna && stage('v3_commitments', async () => {
         const result = await scanCommitments(sqlite, gmail, accountId, runId, luna);

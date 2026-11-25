@@ -2,7 +2,8 @@ import type { Database } from 'bun:sqlite';
 import { mkdirSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import type { Assessment, Representation, ReviewItem } from '$lib/types/v3';
-import { parseSender, sectionOf } from '../../v3/review';
+import { agreementOf, jevChoice, lunaChoice, parseSender, sectionOf } from '../../v3/review';
+import { opinionOf } from './luna';
 import { recentCommitments } from './commitments';
 
 // Structured review state for downstream tools that must not see mail content.
@@ -12,7 +13,7 @@ import { recentCommitments } from './commitments';
 // (last 30 days) are included as paraphrases of at most 100 characters. Rewritten atomically after each run,
 // follow-up, Apply and Undo.
 
-export const EXPORT_SCHEMA = 'mailward.review-state/1';
+export const EXPORT_SCHEMA = 'mailward.review-state/2';
 export const SUBJECT_CHARS = 80;
 
 export function exportPath(env: Record<string, string | undefined> = process.env): string {
@@ -40,7 +41,7 @@ export function buildReviewExport(sqlite: Database, now = Date.now()) {
     const followUp = sqlite.query("SELECT status FROM run_steps WHERE run_id = ? AND stage = 'v3_follow_up' ORDER BY started_at DESC LIMIT 1").get(run.id) as { status: string } | null;
     const rows = sqlite.query(`SELECT a.id, a.thread_id, a.lane, a.status, a.proposed_action, a.final_action, a.assessment_source, a.deterministic_rule, a.representation, a.answers,
       r.kind AS review_kind, r.disposition AS review_disposition, r.final_disposition AS review_final_disposition, r.execution_status, r.created_at AS reviewed_at,
-      x.status AS action_status, sg.signals, so.kind AS so_kind, so.verdict AS so_verdict, so.p AS so_p, so.flagged AS so_flagged, so.model AS so_model
+      x.status AS action_status, sg.signals, so.kind AS so_kind, so.verdict AS so_verdict, so.p AS so_p, so.threshold AS so_threshold, so.model AS so_model
       FROM v3_run_items i JOIN v3_assessments a ON a.id = i.assessment_id
       LEFT JOIN v3_reviews r ON r.assessment_id = a.id LEFT JOIN actions x ON x.id = r.action_id
       LEFT JOIN v3_signals sg ON sg.run_id = i.run_id AND sg.assessment_id = a.id
@@ -49,6 +50,8 @@ export function buildReviewExport(sqlite: Database, now = Date.now()) {
     const threads = rows.map((row) => {
       const rep = JSON.parse(row.representation) as Representation;
       const address = parseSender(rep.messages[0]?.from ?? '').address.toLowerCase();
+      const opinion = opinionOf({ ...row, so_note: null });
+      const item = { ...row, answers: row.answers ? JSON.parse(row.answers) : null, second_opinion: opinion } as ReviewItem;
       const final = row.review_kind ? (row.review_kind === 'done' ? row.review_final_disposition ?? 'leave' : row.review_disposition) : null;
       return {
         threadId: row.thread_id,
@@ -63,10 +66,12 @@ export function buildReviewExport(sqlite: Database, now = Date.now()) {
           kind: row.review_kind, disposition: row.review_disposition, finalDisposition: row.review_final_disposition ?? null,
           final, execution: row.action_status ?? row.execution_status, reviewedAt: iso(row.reviewed_at)
         } : null,
-        jev: jevOf(row.answers ? JSON.parse(row.answers) : null),
+        jev: jevOf(item.answers),
+        jevChoice: jevChoice(item),
         sender: { address, domain: address.split('@')[1] ?? '' },
         signals: (row.signals ? JSON.parse(row.signals) : []).map((s: { kind: string; count?: number }) => (s.count === undefined ? { kind: s.kind } : { kind: s.kind, count: s.count })),
-        secondOpinion: row.so_kind ? { kind: row.so_kind, verdict: row.so_verdict, p: row.so_p, flagged: !!row.so_flagged, model: row.so_model } : null,
+        luna: opinion ? { verdict: opinion.verdict, p: opinion.p, confident: opinion.confident, choice: lunaChoice(item), model: opinion.model } : null,
+        agreement: agreementOf(item),
         subject: clip(rep.messages[0]?.subject ?? '', SUBJECT_CHARS)
       };
     });

@@ -4,7 +4,7 @@
   import Icon from '$lib/components/v3/Icon.svelte';
   import type { ReviewDecision, ReviewItem } from '$lib/types/v3';
   import {
-    ACTION_LABEL, APPLIED_LABEL, buildSections, bulkEligible, bulkLabel, choiceOf, decide, needsCheck, needsSeen, parseSender, suggestionOf,
+    ACTION_LABEL, APPLIED_LABEL, agreedLabel, buildSections, bulkChoiceOf, bulkLabel, choiceOf, decide, needsSeen, parseSender, suggestionOf,
     type Choice, type SectionKey, type Subgroup
   } from '$lib/v3/review';
 
@@ -118,18 +118,22 @@
     const next = { ...current, ...change };
     drafts = { ...drafts, [item.id]: needsSeen(item, next) ? { ...next, acknowledged: true } : next };
   }
-  function acceptAll(rows: ReviewItem[]) {
-    // Rows flagged "Check this" keep their proposal but are decided one by one.
-    for (const row of rows) if (!drafts[row.id] && bulkEligible(row)) choose(row, suggestionOf(row)!.choice);
+  /** "All" marks every firm proposal; "agreed" leaves rows that need a closer look to the reviewer. */
+  function acceptAll(rows: ReviewItem[], agreedOnly = false) {
+    for (const row of rows) {
+      const c = drafts[row.id] ? null : bulkChoiceOf(row, agreedOnly);
+      if (c) choose(row, c);
+    }
   }
+
   function clearAll(rows: ReviewItem[]) {
     const ids = new Set(rows.map((r) => r.id));
     drafts = Object.fromEntries(Object.entries(drafts).filter(([id]) => !ids.has(id)));
   }
-  const undecidedFirm = (rows: ReviewItem[]) => rows.filter((r) => !drafts[r.id] && bulkEligible(r));
+  const pickable = (rows: ReviewItem[], agreedOnly = false) => rows.filter((r) => !drafts[r.id] && bulkChoiceOf(r, agreedOnly));
   const decidedCount = (rows: ReviewItem[]) => rows.filter((r) => drafts[r.id]).length;
 
-  function groupCollapsed(section: SectionKey, g: Subgroup) { return collapsed[`${section}:${g.key}`] ?? (g.rule && !g.rows.some((r) => needsCheck(r, section))); }
+  function groupCollapsed(section: SectionKey, g: Subgroup) { return collapsed[`${section}:${g.key}`] ?? g.rule; }
   function toggleGroup(section: SectionKey, g: Subgroup) { collapsed = { ...collapsed, [`${section}:${g.key}`]: !groupCollapsed(section, g) }; }
   function senders(rows: ReviewItem[]) {
     const names = [...new Set(rows.map((r) => parseSender(r.representation.messages[0]?.from ?? '').name))];
@@ -245,7 +249,7 @@
     {#if data.run}
       <span class="runinfo">
         {#if running}<span class="spinner" aria-hidden="true"></span> Checking unread mail…
-        {:else}{data.items.length} unread thread{data.items.length === 1 ? '' : 's'}, assessed {when(data.replay?.assessedAt ?? data.run.started_at)}{#if data.replay}<span class="replay" title="These assessments were replayed from an earlier run">replay</span>{/if}{#if followingUp}<span class="followup" title="A second look at the clearing pile and decisions is still running; rows may reorder or gain a Check this tag"><span class="spinner" aria-hidden="true"></span> second look…</span>{/if}{/if}
+        {:else}{data.items.length} unread thread{data.items.length === 1 ? '' : 's'}, assessed {when(data.replay?.assessedAt ?? data.run.started_at)}{#if data.replay}<span class="replay" title="These assessments were replayed from an earlier run">replay</span>{/if}{#if followingUp}<span class="followup" title="Luna's second opinion is still running; rows may regroup when it arrives"><span class="spinner" aria-hidden="true"></span> second look…</span>{/if}{/if}
       </span>
     {/if}
     <span class="spacer"></span>
@@ -286,7 +290,8 @@
     <div class="sheet">
       {#each model.sections as s (s.def.key)}
         {#if s.rows.length}
-          {@const firm = undecidedFirm(s.rows)}
+          {@const firm = pickable(s.rows)}
+          {@const agreed = pickable(s.rows, true)}
           {@const done = decidedCount(s.rows)}
           <section id="sec-{s.def.key}" class="section {s.def.key}" aria-labelledby="h-{s.def.key}">
             <header class="band">
@@ -296,17 +301,19 @@
               <span class="hint">{s.def.hint}</span>
               <span class="spacer"></span>
               {#if done}<span class="progress">{done} of {s.rows.length} decided</span>{/if}
+              {#if agreed.length && (agreed.length < firm.length || !s.def.bulk)}
+                <button class="bulk {s.def.bulk ?? 'agreed'}" title="Every row where Jev and Luna agree and nothing asks for a closer look" onclick={() => acceptAll(s.rows, true)}>{agreedLabel(s.def.bulk, agreed.length)}</button>
+              {/if}
               {#if s.def.bulk && firm.length}
-                {@const held = s.rows.filter((r) => !drafts[r.id] && needsCheck(r, s.def.key)).length}
-                <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows)} title={held ? `${held} tagged Check this ${held === 1 ? 'is' : 'are'} left for you to decide` : undefined}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length, held && !done ? s.rows.length : undefined)}</button>
-              {:else if done}
+                <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows)}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length)}</button>
+              {:else if done && !agreed.length}
                 <button class="quiet" onclick={() => clearAll(s.rows)}>Clear</button>
               {/if}
             </header>
             {#if s.groups}
               {#each s.groups as g (g.key)}
                 {@const shut = groupCollapsed(s.def.key, g)}
-                {@const gfirm = undecidedFirm(g.rows)}
+                {@const gfirm = pickable(g.rows)}
                 {@const gdone = decidedCount(g.rows)}
                 <div class="group" class:shut>
                   <button class="grouphead" aria-expanded={!shut} onclick={() => toggleGroup(s.def.key, g)}>
@@ -317,8 +324,8 @@
                     {#if shut}<span class="names">{senders(g.rows)}</span>{/if}
                   </button>
                   {#if gdone}<span class="progress">{gdone === g.rows.length ? 'All decided' : `${gdone} of ${g.rows.length}`}</span>{/if}
-                  {#if s.def.bulk && gfirm.length && s.groups.length > 1}
-                    <button class="minibulk {s.def.bulk}" onclick={() => acceptAll(g.rows)}>{ACTION_LABEL[s.def.bulk]} {gfirm.length}</button>
+                  {#if g.bulk && gfirm.length && s.groups.length > 1}
+                    <button class="minibulk {g.bulk}" onclick={() => acceptAll(g.rows)}>{ACTION_LABEL[g.bulk]} {gfirm.length}</button>
                   {/if}
                 </div>
                 {#if !shut}
@@ -384,6 +391,7 @@
           <div class="keys" role="dialog" aria-label="Keyboard shortcuts">
             <p><kbd>j</kbd><kbd>k</kbd> next / previous</p>
             <p><kbd>y</kbd> accept Jev's suggestion</p>
+            <p class="legend">Ring: Jev's proposal · dot: Luna's choice</p>
             <p><kbd>t</kbd> TODO <kbd>e</kbd> archive <kbd>#</kbd> trash</p>
             <p><kbd>l</kbd> leave <kbd>d</kbd> done <kbd>u</kbd> clear</p>
             <p><kbd>o</kbd> open or close <kbd>?</kbd> this list</p>
@@ -463,7 +471,7 @@
   .progress { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bulk, .minibulk { --c: var(--ink-2); flex-shrink: 0; height: 26px; padding: 0 .7rem; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 6px; background: var(--surface); color: var(--c); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
   .bulk:hover, .minibulk:hover { background: var(--c); border-color: var(--c); color: #fff; }
-  .bulk.label_todo { --c: var(--todo); } .bulk.archive, .minibulk.archive { --c: var(--archive); } .bulk.trash, .minibulk.trash { --c: var(--trash); }
+  .bulk.label_todo, .minibulk.label_todo { --c: var(--todo); } .bulk.agreed { --c: var(--ink); } .bulk.archive, .minibulk.archive { --c: var(--archive); } .bulk.trash, .minibulk.trash { --c: var(--trash); }
   .minibulk { height: 22px; padding: 0 .55rem; font-size: 11.5px; }
 
   .group { display: flex; align-items: center; gap: .5rem; padding-right: .6rem; border-top: 1px solid var(--line); background: var(--surface); }
@@ -503,6 +511,7 @@
   .keys-wrap { position: relative; }
   .keys { position: absolute; right: 0; bottom: calc(100% + .6rem); width: 17rem; padding: .7rem .9rem; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 28px -10px rgb(24 32 44 / 35%); color: var(--ink-2); font-size: 12px; }
   .keys p { margin: .25rem 0; }
+  .keys .legend { color: var(--ink-3); }
   kbd { display: inline-block; min-width: 1.2em; margin-right: .2rem; padding: 0 .3rem; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--paper); font: 600 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; color: var(--ink); }
 
   .notice { position: fixed; left: 50%; bottom: 5.2rem; z-index: 20; transform: translateX(-50%); display: flex; align-items: center; gap: .8rem; max-width: min(40rem, calc(100vw - 2rem)); padding: .55rem .6rem .55rem .9rem; border-radius: 8px; background: var(--ink); color: #fff; box-shadow: 0 10px 30px -10px rgb(24 32 44 / 50%); font-size: 12.5px; }

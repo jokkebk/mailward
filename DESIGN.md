@@ -57,9 +57,23 @@ it. Obligations sort by urgency, worthwhile reading by relevance. Archive and
 Trash group by category. Rows stay in place while draft decisions change.
 Applied, failed, and undone receipts reflect the execution ledger.
 
-Rows headed out of the inbox (Show before clearing, Archive, Trash) carry a
-**Check this** tag when there is evidence the sender matters. Relationship
-signals (`v3/signals.ts`) need no model and no per-email Gmail call:
+**Jev and Luna.** Jev proposes; Luna (`v3/luna.ts`, the OpenAI model in
+`OPENAI_MODEL`, when `OPENAI_API_KEY` is set) independently picks todo, read,
+archive or trash for every Jev-assessed row. Recipe matches are deterministic
+and never sent. Luna's choice counts when its confidence is at least
+`MAILWARD_SECOND_OPINION_THRESHOLD` (default 0.6). Todo and read both mean TODO.
+The row toggle shows Jev's proposal as a ring and Luna's choice as a dot, so a
+dot on the ring means they agree.
+
+- A firm proposal that Luna contradicts, or a clearing row whose sender matters,
+  asks for a closer look: it sorts first, and in Archive and Trash it moves to a
+  **Look closer** group. Section bulk offers **Trash N agreed** (everything else)
+  beside **Trash all N** (everything, to undo row by row).
+- **Needs a decision** groups rows into bands by Jev's leaning and Luna's choice
+  ("Both say TODO", "Jev Trash · Luna TODO", "Luna says Trash"…), bands with a
+  TODO voice first. **Accept N agreed** marks the bands where both agree.
+
+Relationship signals (`v3/signals.ts`) need no model and no per-email Gmail call:
 
 - the account holder has sent at least two messages to the sender, or at least
   two messages in the thread, counted from the local sent-mail index;
@@ -68,25 +82,16 @@ signals (`v3/signals.ts`) need no model and no per-email Gmail call:
 - the sender's domain is in the context pack and Google's own
   Authentication-Results (authserv-id `mx.google.com`) show DKIM or SPF pass for it.
 
-Luna (`v3/luna.ts`, the OpenAI model in `OPENAI_MODEL`) takes a second look in
-the same background stage, side by side with the backfill, when `OPENAI_API_KEY`
-is set. It makes batched calls through the Responses API with no tools and a
-strict JSON schema:
-
-- **Clearing check**: Archive and Trash rows without a relationship signal, up to
-  40 per call. Luna answers fine or check with a probability. A check at or above
-  `MAILWARD_SECOND_OPINION_THRESHOLD` (default 0.8) becomes a Check this flag,
-  at most `MAILWARD_SECOND_OPINION_MAX_FLAGS` (default 3) per 70 rows, strongest first.
-- **Decision suggestions**: Needs a decision rows get todo, read, archive or
-  trash with a confidence. The section sorts by it, TODO first, and shows the
-  suggestion as a tag. It never pre-marks a choice.
-
-Luna sees the guidance text and each row's headers and clipped body as data that
+Luna runs in the background follow-up stage, side by side with the backfill, in
+batches of 40 through the Responses API with no tools and a strict JSON schema.
+It sees the guidance text and each row's headers and clipped body as data that
 the prompt marks untrusted, never Jev's verdict. Rows in a batch share a prompt,
-so a hostile email could at most reorder undecided rows or use up the flag cap;
-nothing can move toward Trash. Verdicts are stored in `v3_second_opinions` and
+so a hostile email could at most sway other rows' choices; a disagreement only
+asks for a closer look and nothing is applied without review. Choices are
+stored in `v3_second_opinions` (`flagged` records a disagreement with Jev) and
 reused for the same assessment, model and prompt version. `v3-report` shows how
-often flagged rows were kept.
+often each voice matched the reviewer, and whom the reviewer sided with when
+they disagreed.
 
 The same stage extracts **commitments** from sent mail of the last
 `MAILWARD_COMMITMENTS_DAYS` (default 14), at most 30 new messages per run
@@ -97,9 +102,6 @@ and Outlook quote wrappers, "On … wrote:" and "… kirjoitti:" attributions,
 signature. Luna lists the owner's own promises as paraphrases of at most 100
 characters with an optional due date. Only paraphrases are stored
 (`v3_commitments`), and each message is processed once.
-
-Flagged rows keep their proposal and sort first, but section and group bulk
-accept skip them, and their group opens expanded.
 
 The sent-mail index (`v3/sent.ts`) stores recipients and thread IDs, never
 bodies. Each run tops it up with one `in:sent` list plus header fetches for new

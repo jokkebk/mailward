@@ -66,15 +66,15 @@ export interface RelationshipSignal {
   text: string;
 }
 
-/** Luna's second look at a row: a rescue check on clearing rows, or a handling suggestion on undecided ones. */
+/** Luna's independent handling choice for a Jev-assessed row. */
 export interface SecondOpinion {
-  kind: 'clearing' | 'decision';
-  /** clearing: fine | check. decision: todo | read | archive | trash. */
+  kind: 'handling';
+  /** todo | read | archive | trash */
   verdict: string;
   p: number;
   note: string | null;
-  /** Clearing rows only: above threshold and within the per-run cap. */
-  flagged: boolean;
+  /** At or above the configured threshold; below it the choice is not counted. */
+  confident: boolean;
   model: string;
 }
 

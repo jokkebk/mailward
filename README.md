@@ -93,8 +93,8 @@ together with your guidance. Mailward has no login of its own, so run it only
 on localhost.
 
 If you set `OPENAI_API_KEY`, OpenAI becomes a second processor of your mail.
-After each check, Mailward sends the threads proposed for Archive or Trash, and
-those it couldn't decide, to your `OPENAI_MODEL` for a second look. Each thread
+After each check, Mailward sends every thread Jev assessed (not recipe matches)
+to your `OPENAI_MODEL` for a second opinion. Each thread
 is sent as headers and up to 1,500 characters of body text, together with your
 guidance. Your own sent mail is indexed locally by recipient only. The text you
 wrote in the last two weeks, with quoted replies removed, is also sent to the
@@ -105,12 +105,13 @@ model to list your commitments. Only the short paraphrases are stored.
 1. **Check for new mail.** Mailward scans unread inbox threads from the last 30 days.
 2. **Review.** A ring marks the proposal and a filled button marks your choice.
    A dashed ring marks a tentative suggestion on a row Jev couldn't decide.
-   Section buttons accept all remaining proposals in that section, except rows
-   tagged **Check this**: mail headed for Archive or Trash from someone you have
-   written to, or from a known contact. Those are decided one by one.
-   With an OpenAI key, a second look arrives 10–30 seconds after the review:
-   Luna may tag a few more clearing rows **Check this** and sorts **Needs a
-   decision** by its suggestion, TODO first.
+   Section buttons accept all remaining proposals in that section.
+   With an OpenAI key, Luna gives its own choice 10–30 seconds after the review
+   appears, shown as a dot (a dot on the ring means both agree). Rows where they
+   disagree, or mail headed for Trash from someone you have written to, sort
+   first under **Look closer**. **Trash N agreed** takes everything else;
+   **Trash all** takes everything. Needs a decision is grouped by what Jev and
+   Luna each suggest, and **Accept N agreed** takes the bands where they agree.
    **Done** means you've handled the thread, and asks what should happen to it next.
 3. **Apply.** Apply is the only step that changes Gmail. Choices you haven't
    applied survive a reload, and you can undo each applied action.
