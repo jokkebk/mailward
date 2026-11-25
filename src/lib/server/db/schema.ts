@@ -400,3 +400,68 @@ export const v3CallLogs = sqliteTable('v3_call_logs', {
   status: text('status').notNull(), error: text('error'),
   createdAt: integer('created_at').notNull()
 });
+
+/** The account holder's own sent mail: recipients and thread only, never bodies. */
+export const v3SentMessages = sqliteTable('v3_sent_messages', {
+  accountId: text('account_id').notNull().references(() => tokens.id),
+  messageId: text('message_id').notNull(),
+  threadId: text('thread_id').notNull(),
+  sentAt: integer('sent_at').notNull(),
+  syncedAt: integer('synced_at').notNull(),
+  commitmentsStatus: text('commitments_status') // null pending | done | skipped
+}, (t) => ({
+  pk: primaryKey({ columns: [t.accountId, t.messageId] }),
+  threadIdx: index('idx_v3_sent_messages_thread').on(t.accountId, t.threadId),
+  sentAtIdx: index('idx_v3_sent_messages_sent_at').on(t.accountId, t.sentAt)
+}));
+
+export const v3SentRecipients = sqliteTable('v3_sent_recipients', {
+  accountId: text('account_id').notNull().references(() => tokens.id),
+  messageId: text('message_id').notNull(),
+  address: text('address').notNull()
+}, (t) => ({
+  pk: primaryKey({ columns: [t.accountId, t.messageId, t.address] }),
+  addressIdx: index('idx_v3_sent_recipients_address').on(t.accountId, t.address)
+}));
+
+/** Relationship signals per run row, as JSON. */
+export const v3Signals = sqliteTable('v3_signals', {
+  runId: text('run_id').notNull().references(() => runs.id),
+  assessmentId: text('assessment_id').notNull().references(() => v3Assessments.id),
+  signals: text('signals').notNull(),
+  createdAt: integer('created_at').notNull()
+}, (t) => ({ pk: primaryKey({ columns: [t.runId, t.assessmentId] }) }));
+
+/** Luna's second look per run row: kind clearing (fine/check) or decision (todo/read/archive/trash). */
+export const v3SecondOpinions = sqliteTable('v3_second_opinions', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => tokens.id),
+  runId: text('run_id').notNull().references(() => runs.id),
+  assessmentId: text('assessment_id').notNull().references(() => v3Assessments.id),
+  kind: text('kind').notNull(),
+  model: text('model').notNull(),
+  promptVersion: integer('prompt_version').notNull(),
+  verdict: text('verdict').notNull(),
+  p: real('p').notNull(),
+  note: text('note'),
+  flagged: integer('flagged').notNull().default(0),
+  threshold: real('threshold'),
+  createdAt: integer('created_at').notNull()
+}, (t) => ({
+  runRow: uniqueIndex('idx_v3_second_opinions_run_row').on(t.runId, t.assessmentId, t.kind),
+  cacheIdx: index('idx_v3_second_opinions_cache').on(t.assessmentId, t.kind, t.model, t.promptVersion)
+}));
+
+/** Paraphrased commitments from the account holder's sent mail. */
+export const v3Commitments = sqliteTable('v3_commitments', {
+  id: text('id').primaryKey(), // `${messageId}:${n}`
+  accountId: text('account_id').notNull().references(() => tokens.id),
+  messageId: text('message_id').notNull(),
+  threadId: text('thread_id').notNull(),
+  sentAt: integer('sent_at').notNull(),
+  text: text('text').notNull(),
+  due: text('due'),
+  model: text('model').notNull(),
+  promptVersion: integer('prompt_version').notNull(),
+  createdAt: integer('created_at').notNull()
+}, (t) => ({ sentIdx: index('idx_v3_commitments_account_sent').on(t.accountId, t.sentAt) }));
