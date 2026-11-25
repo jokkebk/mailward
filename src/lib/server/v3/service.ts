@@ -15,6 +15,7 @@ import { callJev, resolveHandling, RUBRIC_VERSION, TIME_ZONE, V3_MODEL } from '.
 import { prepareThread, REPRESENTATION_VERSION } from './representation';
 import { syncSentMail } from './sent';
 import { authHeadersOf, recordSignals } from './signals';
+import { lunaConfig, opinionOf, secondOpinion } from './luna';
 import type { Assessment, Representation, ReviewDecision } from '$lib/types/v3';
 
 export function openV3Database(path = process.env.DATABASE_PATH || './data/emails.db'): Database {
@@ -52,9 +53,11 @@ export function listRun(accountId: string, runId?: string) {
     if (!run) return { run: null, policy, setupNeeded: !policy, items: [], calls: [], steps: [] };
     const items = sqlite.query(`SELECT a.*, r.kind AS review_kind, r.disposition AS review_disposition, r.action_id AS review_action_id,
       r.execution_status, r.error AS review_error, r.final_disposition AS review_final_disposition, r.chip AS review_chip,
-      x.status AS action_status, sg.signals AS signals_json FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
+      x.status AS action_status, sg.signals AS signals_json,
+      so.kind AS so_kind, so.verdict AS so_verdict, so.p AS so_p, so.note AS so_note, so.flagged AS so_flagged, so.model AS so_model FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
       LEFT JOIN v3_reviews r ON r.assessment_id = a.id LEFT JOIN actions x ON x.id = r.action_id
       LEFT JOIN v3_signals sg ON sg.run_id = i.run_id AND sg.assessment_id = a.id
+      LEFT JOIN v3_second_opinions so ON so.run_id = i.run_id AND so.assessment_id = a.id
       WHERE i.run_id = ? AND a.account_id = ? ORDER BY a.priority DESC, a.created_at DESC, a.id`).all(run.id, accountId) as any[];
     const calls = sqlite.query('SELECT model, thread_count, prompt_chars, input_tokens, output_tokens, duration_ms, status, error FROM v3_call_logs WHERE run_id = ?').all(run.id);
     const steps = sqlite.query("SELECT stage, duration_ms, status, total, error, started_at FROM run_steps WHERE run_id = ? AND rule_id IS NULL ORDER BY started_at").all(run.id);
@@ -66,7 +69,8 @@ export function listRun(accountId: string, runId?: string) {
     const recipes = new Map((sqlite.query('SELECT key, version, spec FROM v3_recipes WHERE account_id = ?').all(accountId) as { key: string; version: number; spec: string }[])
       .map((r) => { const spec = parse<{ title: string; description?: string }>(r.spec); return [`${r.key}@${r.version}`, { title: spec.title, description: spec.description ?? null }]; }));
     return { run, policy: assessedPolicy ?? policy, setupNeeded: !policy, replay, calls, steps,
-      items: items.map(({ signals_json, ...a }) => ({ ...a, signals: signals_json ? parse(signals_json) : [], representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
+      items: items.map(({ signals_json, so_kind, so_verdict, so_p, so_note, so_flagged, so_model, ...a }) => ({ ...a,
+        signals: signals_json ? parse(signals_json) : [], second_opinion: opinionOf({ so_kind, so_verdict, so_p, so_note, so_flagged, so_model }), representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
         ...(a.assessment_source === 'rule' ? { rule_title: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.title ?? null, rule_description: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.description ?? null } : {}) })) };
   } finally { sqlite.close(); }
 }
@@ -208,25 +212,41 @@ export const FOLLOW_UP_STAGE = 'v3_follow_up';
 const BACKFILL_STAGE = 'v3_sent_backfill';
 const backfillDays = () => Math.max(1, Number(process.env.MAILWARD_SENT_BACKFILL_DAYS) || 730);
 
-/** Work after the run is reviewable: one-time sent-mail backfill, then signals again. */
+/**
+ * Work after the run is reviewable, side by side: the one-time sent-mail
+ * backfill (then signals again) and Luna's second look.
+ */
 async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGmailClient>>, accountId: string, runId: string) {
   const started = Date.now();
   const stepId = crypto.randomUUID();
   sqlite.query(`INSERT INTO run_steps (id,run_id,account_id,stage,status,started_at,updated_at) VALUES (?,?,?,?,'running',?,?)`).run(stepId, runId, accountId, FOLLOW_UP_STAGE, started, started);
   const errors: string[] = [];
-  try {
-    if (!sqlite.query("SELECT 1 FROM run_steps WHERE account_id = ? AND stage = ? AND status = 'completed'").get(accountId, BACKFILL_STAGE)) {
-      const backfillStarted = Date.now();
-      try {
-        const result = await syncSentMail(sqlite, gmail, accountId, { sinceMs: Date.now() - backfillDays() * 86_400_000, maxMessages: 5000 });
-        recordStage(sqlite, accountId, runId, BACKFILL_STAGE, backfillStarted, result.failed ? 'failed' : 'completed', result.added, result.failed ? `${result.failed} messages not indexed` : null);
-        recordSignals(sqlite, accountId, runId);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        errors.push(`backfill: ${message}`);
-        recordStage(sqlite, accountId, runId, BACKFILL_STAGE, backfillStarted, 'failed', 0, message);
-      }
+  const stage = async (name: string, work: () => Promise<{ total: number; errors?: string[] }>) => {
+    const stageStarted = Date.now();
+    try {
+      const result = await work();
+      errors.push(...(result.errors ?? []));
+      recordStage(sqlite, accountId, runId, name, stageStarted, result.errors?.length ? 'failed' : 'completed', result.total, result.errors?.join('; ') || null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${name}: ${message}`);
+      recordStage(sqlite, accountId, runId, name, stageStarted, 'failed', 0, message);
     }
+  };
+  const needsBackfill = !sqlite.query("SELECT 1 FROM run_steps WHERE account_id = ? AND stage = ? AND status = 'completed'").get(accountId, BACKFILL_STAGE);
+  const luna = lunaConfig();
+  try {
+    await Promise.all([
+      needsBackfill && stage(BACKFILL_STAGE, async () => {
+        const result = await syncSentMail(sqlite, gmail, accountId, { sinceMs: Date.now() - backfillDays() * 86_400_000, maxMessages: 5000 });
+        recordSignals(sqlite, accountId, runId);
+        return { total: result.added, errors: result.failed ? [`${result.failed} sent messages not indexed`] : [] };
+      }),
+      luna && stage('v3_second_opinion', async () => {
+        const result = await secondOpinion(sqlite, accountId, runId, luna);
+        return { total: result.flagged, errors: result.errors };
+      })
+    ]);
   } finally {
     sqlite.query('UPDATE run_steps SET status = ?, error = ?, duration_ms = ?, updated_at = ?, ended_at = ? WHERE id = ?')
       .run(errors.length ? 'failed' : 'completed', errors.join('; ') || null, Date.now() - started, Date.now(), Date.now(), stepId);

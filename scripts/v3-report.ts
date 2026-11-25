@@ -36,6 +36,10 @@ try {
       console.log('\n## Assessment mix\n', JSON.stringify(packet.assessmentMix,null,2));
       console.log('\n## Cases (corrections, notes, undos and failures first)\n', JSON.stringify(packet.cases,null,2));
       console.log(`\n${packet.omittedCases} cases omitted; use --limit or --case for more evidence.`);
+      const so = packet.secondOpinion;
+      console.log('\n## Luna second opinion\n');
+      console.log(`- Clearing flags: ${so.clearing.flaggedKept}/${so.clearing.flagged} kept by you (precision ${so.clearing.precisionPct ?? 'n/a'}%); below-threshold checks kept ${so.clearing.checkUnflaggedKept}/${so.clearing.checkUnflagged}; rows judged fine but kept ${so.clearing.fineKept}/${so.clearing.fine} (${so.clearing.missedPct ?? 'n/a'}%)`);
+      console.log(`- Decision suggestions: ${so.decision.matched}/${so.decision.suggested} matched (${so.decision.agreementPct ?? 'n/a'}%) ${JSON.stringify(so.decision.matrix)}`);
       console.log('\n## Usage\n', JSON.stringify(packet.usage,null,2));
       console.log(`\n${packet.interpretation}`);
     }

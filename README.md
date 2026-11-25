@@ -56,6 +56,9 @@ bun run dev            # http://localhost:4873
 **TypeSafe.** Create a key at [console.typesafe.ai](https://console.typesafe.ai),
 add some credit, and set it as `TYPESAFE_API_KEY`.
 
+**OpenAI (optional).** Set `OPENAI_API_KEY`, `OPENAI_MODEL` and optionally
+`OPENAI_REASONING_EFFORT` for Luna's second look. Without a key, Mailward skips it.
+
 Restart the dev server after changing `.env` so it loads the new values.
 
 Open the app, connect your account, and finish the short setup: your name and role,
@@ -78,6 +81,9 @@ A typical thread uses about 5,000 tokens.
 
 Recipe matches cost nothing, and so do threads that were already assessed and haven't changed.
 
+Luna's second look adds one or a few OpenAI calls per check, billed at your
+model's rate. Verdicts are reused for unchanged threads.
+
 ## Privacy
 
 All state, including your Google tokens, stays in one local SQLite file
@@ -85,6 +91,13 @@ All state, including your Google tokens, stays in one local SQLite file
 sends TypeSafe the headers, clipped body text, links and calendar details,
 together with your guidance. Mailward has no login of its own, so run it only
 on localhost.
+
+If you set `OPENAI_API_KEY`, OpenAI becomes a second processor of your mail.
+After each check, Mailward sends the threads proposed for Archive or Trash, and
+those it couldn't decide, to your `OPENAI_MODEL` for a second look. Each thread
+is sent as headers and up to 1,500 characters of body text, together with your
+guidance. Your own sent mail is indexed locally by recipient only; its bodies are
+never stored.
 
 ## Daily use
 
@@ -94,6 +107,9 @@ on localhost.
    Section buttons accept all remaining proposals in that section, except rows
    tagged **Check this**: mail headed for Archive or Trash from someone you have
    written to, or from a known contact. Those are decided one by one.
+   With an OpenAI key, a second look arrives 10–30 seconds after the review:
+   Luna may tag a few more clearing rows **Check this** and sorts **Needs a
+   decision** by its suggestion, TODO first.
    **Done** means you've handled the thread, and asks what should happen to it next.
 3. **Apply.** Apply is the only step that changes Gmail. Choices you haven't
    applied survive a reload, and you can undo each applied action.

@@ -38,6 +38,10 @@ user guide; [DESIGN.md](DESIGN.md) describes the architecture and
 - **Assessment**: `v3/representation.ts` builds the bounded record Jev sees;
   `v3/assessment.ts` holds the six questions, the direct TypeSafe API call, and
   `resolveHandling`, which maps answers to a section and proposal.
+- **Second look**: after a run is reviewable, `v3/signals.ts` (sent-mail history,
+  context pack, verified domains) and `v3/luna.ts` (OpenAI `OPENAI_MODEL`, batched,
+  tool-less, schema-constrained) may flag clearing rows "Check this" and order
+  undecided rows. Neither can propose clearing anything.
 - **Recipes**: JSON metadata filters in `v3_recipes`, matched by the generic handler in
   `src/lib/server/v3/recipes.ts`; the first active match skips Jev and proposes Trash,
   Archive or TODO for review. The shipped catalogue is `src/lib/server/v3/recipes/*.json`

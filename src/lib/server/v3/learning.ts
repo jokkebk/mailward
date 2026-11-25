@@ -78,8 +78,44 @@ export function weeklyPacket(db: Database, accountId: string, since: number, lim
     SUM(duration_ms) AS duration_ms FROM v3_call_logs WHERE account_id=? AND created_at>=? GROUP BY model,status`).all(accountId,since);
   return { accountId, since: new Date(since).toISOString(), currentPolicy: policies[0] ?? null,
     policyLineage: policies.map(({ text, ...policy }) => policy), cohorts: [...cohorts.values()], assessmentMix, usage,
+    secondOpinion: secondOpinionStats(db, accountId, since),
     caseCount: rows.length, omittedCases: Math.max(0, rows.length - cases.length), cases,
     interpretation: 'Agreement is among reviewed ready proposals only, not accuracy on all mail. Done, Skip and unresolved decisions are excluded from the denominator. Failures and undos are shown separately. Deterministic rules and Jev are separate cohorts. Inspect exact representations before changing policy.' };
+}
+
+/**
+ * How Luna's second look compared with what the reviewer did. A clearing row
+ * counts as kept when the reviewer did not clear it as proposed (TODO, Leave,
+ * Done, or Archive instead of Trash). Precision is kept flags over reviewed flags.
+ */
+export function secondOpinionStats(db: Database, accountId: string, since: number) {
+  const rows = db.query(`SELECT o.kind, o.verdict, o.flagged, o.model, a.lane, a.proposed_action, a.final_action, r.kind AS review_kind, r.disposition, r.final_disposition
+    FROM v3_reviews r JOIN v3_second_opinions o ON o.assessment_id = r.assessment_id AND o.run_id = r.run_id
+    JOIN v3_assessments a ON a.id = r.assessment_id WHERE r.account_id = ? AND r.created_at >= ?`).all(accountId, since) as
+    { kind: string; verdict: string; flagged: number; model: string; lane: string; proposed_action: string; final_action: string; review_kind: string; disposition: string; final_disposition: string | null }[];
+  const pct = (a: number, b: number) => (b ? Math.round(a / b * 1000) / 10 : null);
+  const clearing = { flagged: 0, flaggedKept: 0, checkUnflagged: 0, checkUnflaggedKept: 0, fine: 0, fineKept: 0, precisionPct: null as number | null, missedPct: null as number | null };
+  const decision = { suggested: 0, matched: 0, agreementPct: null as number | null, matrix: {} as Record<string, number> };
+  for (const row of rows) {
+    const target = row.review_kind === 'done' ? row.final_disposition ?? 'leave' : row.disposition;
+    if (row.kind === 'clearing') {
+      const proposed = row.lane === 'show_me' ? row.final_action : row.proposed_action;
+      const kept = row.review_kind === 'done' || target === 'label_todo' || target === 'leave' || (proposed === 'trash' && target === 'archive');
+      if (row.flagged) { clearing.flagged++; if (kept) clearing.flaggedKept++; }
+      else if (row.verdict === 'check') { clearing.checkUnflagged++; if (kept) clearing.checkUnflaggedKept++; }
+      else { clearing.fine++; if (kept) clearing.fineKept++; }
+    } else {
+      const suggested = row.verdict === 'todo' || row.verdict === 'read' ? 'label_todo' : row.verdict;
+      const actual = row.review_kind === 'done' ? 'label_todo' : target;
+      decision.suggested++;
+      if (suggested === actual) decision.matched++;
+      decision.matrix[`${row.verdict} → ${actual}`] = (decision.matrix[`${row.verdict} → ${actual}`] ?? 0) + 1;
+    }
+  }
+  clearing.precisionPct = pct(clearing.flaggedKept, clearing.flagged);
+  clearing.missedPct = pct(clearing.fineKept, clearing.fine);
+  decision.agreementPct = pct(decision.matched, decision.suggested);
+  return { models: [...new Set(rows.map((r) => r.model))], clearing, decision };
 }
 
 /** Exact stored evidence, account-scoped; no Gmail or model calls. */

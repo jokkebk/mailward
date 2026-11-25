@@ -81,8 +81,17 @@ const CLEARING: SectionKey[] = ['show_me', 'archive', 'trash'];
 /** Why a clearing row deserves a look; empty when it does not. */
 export function checkReasons(item: ReviewItem, section: SectionKey | null = sectionOf(item)): string[] {
   if (!section || !CLEARING.includes(section)) return [];
-  return (item.signals ?? []).map((s) => s.text);
+  const reasons = (item.signals ?? []).map((s) => s.text);
+  const luna = item.second_opinion;
+  if (luna?.kind === 'clearing' && luna.flagged) reasons.push(`Luna: ${luna.note || 'worth a look'} (${percent(luna.p)})`);
+  return reasons;
 }
+
+// Luna's suggestion for undecided rows orders them: TODO is the strongest
+// signal that a row needs the reviewer, Trash the weakest.
+const LUNA_RANK: Record<string, number> = { todo: 0, read: 1, archive: 2, trash: 3 };
+const LUNA_LABEL: Record<string, string> = { todo: 'TODO', read: 'Read', archive: 'Archive', trash: 'Trash' };
+const lunaRank = (item: ReviewItem) => (item.second_opinion?.kind === 'decision' ? LUNA_RANK[item.second_opinion.verdict] ?? 4 : 4);
 export const needsCheck = (item: ReviewItem, section: SectionKey | null = sectionOf(item)) => checkReasons(item, section).length > 0;
 
 /** Rows a section or group bulk accept may decide: firm proposals not flagged for a look. */
@@ -140,7 +149,8 @@ export function receivedAt(item: ReviewItem): number {
 
 function byImportance(section: SectionKey) {
   return (a: ReviewItem, b: ReviewItem) =>
-    Number(needsCheck(b, section)) - Number(needsCheck(a, section)) || weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
+    Number(needsCheck(b, section)) - Number(needsCheck(a, section)) ||
+    (section === 'decision' ? lunaRank(a) - lunaRank(b) || (b.second_opinion?.p ?? 0) - (a.second_opinion?.p ?? 0) : 0) || weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
 }
 
 // ── Sections and category groups ────────────────────────────────────────────
@@ -282,6 +292,9 @@ export function rowTags(item: ReviewItem, section: SectionKey): { text: string; 
     const gap = item.reason.match(/· needs (.+)$/)?.[1];
     if (gap) tags.push({ text: GAP_LABEL[gap] ?? `Needs ${gap}`, tone: 'warn', title: item.reason });
   }
+  const luna = item.second_opinion;
+  if (section === 'decision' && luna?.kind === 'decision' && LUNA_LABEL[luna.verdict])
+    tags.push({ text: `Luna: ${LUNA_LABEL[luna.verdict]}`, tone: 'muted', title: `Luna suggests ${LUNA_LABEL[luna.verdict]} (${percent(luna.p)})${luna.note ? ` · ${luna.note}` : ''}` });
   const u = item.answers?.urgency.score ?? 0;
   if (section !== 'archive' && section !== 'trash' && item.answers?.attention.choice !== 'none') {
     if (u >= 2.25) tags.push({ text: 'Urgent', tone: 'time', title: `Urgency ${u.toFixed(1)} of 3` });

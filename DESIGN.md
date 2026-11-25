@@ -68,6 +68,26 @@ signals (`v3/signals.ts`) need no model and no per-email Gmail call:
 - the sender's domain is in the context pack and Google's own
   Authentication-Results (authserv-id `mx.google.com`) show DKIM or SPF pass for it.
 
+Luna (`v3/luna.ts`, the OpenAI model in `OPENAI_MODEL`) takes a second look in
+the same background stage, side by side with the backfill, when `OPENAI_API_KEY`
+is set. It makes batched calls through the Responses API with no tools and a
+strict JSON schema:
+
+- **Clearing check**: Archive and Trash rows without a relationship signal, up to
+  40 per call. Luna answers fine or check with a probability. A check at or above
+  `MAILWARD_SECOND_OPINION_THRESHOLD` (default 0.8) becomes a Check this flag,
+  at most `MAILWARD_SECOND_OPINION_MAX_FLAGS` (default 3) per 70 rows, strongest first.
+- **Decision suggestions**: Needs a decision rows get todo, read, archive or
+  trash with a confidence. The section sorts by it, TODO first, and shows the
+  suggestion as a tag. It never pre-marks a choice.
+
+Luna sees the guidance text and each row's headers and clipped body as data that
+the prompt marks untrusted, never Jev's verdict. Rows in a batch share a prompt,
+so a hostile email could at most reorder undecided rows or use up the flag cap;
+nothing can move toward Trash. Verdicts are stored in `v3_second_opinions` and
+reused for the same assessment, model and prompt version. `v3-report` shows how
+often flagged rows were kept.
+
 Flagged rows keep their proposal and sort first, but section and group bulk
 accept skip them, and their group opens expanded.
 
@@ -124,7 +144,7 @@ so both existing installations and empty fixture databases remain supported.
 
 Active records are `tokens`, `threads`, `runs`, `run_steps`, `actions`, plus
 `v3_policies`, `v3_recipes`, `v3_assessments`, `v3_run_items`, `v3_reviews`, `v3_call_logs`,
-the sent-mail index `v3_sent_messages`/`v3_sent_recipients`, and per-run `v3_signals`.
+the sent-mail index `v3_sent_messages`/`v3_sent_recipients`, per-run `v3_signals`, and `v3_second_opinions`.
 Thread rows keep Google's Authentication-Results in `raw_headers`.
 Assessment, review, and Gmail execution are separate records. Policies are
 versioned; reviews retain actor/provenance and link to action receipts.

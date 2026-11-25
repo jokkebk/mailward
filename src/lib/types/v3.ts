@@ -66,6 +66,18 @@ export interface RelationshipSignal {
   text: string;
 }
 
+/** Luna's second look at a row: a rescue check on clearing rows, or a handling suggestion on undecided ones. */
+export interface SecondOpinion {
+  kind: 'clearing' | 'decision';
+  /** clearing: fine | check. decision: todo | read | archive | trash. */
+  verdict: string;
+  p: number;
+  note: string | null;
+  /** Clearing rows only: above threshold and within the per-run cap. */
+  flagged: boolean;
+  model: string;
+}
+
 export type Lane = 'needs_action' | 'worth_reading' | 'show_me' | 'decision' | 'cleanup';
 
 /** One assessed thread as the review API returns it, joined with any submitted review. */
@@ -102,6 +114,7 @@ export interface ReviewItem {
   review_error: string | null;
   /** Relationship signals for this run; empty when none. */
   signals?: RelationshipSignal[];
+  second_opinion?: SecondOpinion | null;
 }
 
 export interface ReviewDecision {
