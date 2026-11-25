@@ -57,6 +57,27 @@ it. Obligations sort by urgency, worthwhile reading by relevance. Archive and
 Trash group by category. Rows stay in place while draft decisions change.
 Applied, failed, and undone receipts reflect the execution ledger.
 
+Rows headed out of the inbox (Show before clearing, Archive, Trash) carry a
+**Check this** tag when there is evidence the sender matters. Relationship
+signals (`v3/signals.ts`) need no model and no per-email Gmail call:
+
+- the account holder has sent at least two messages to the sender, or at least
+  two messages in the thread, counted from the local sent-mail index;
+- the sender's address is in the optional context pack
+  (`MAILWARD_CONTEXT_PACK`, default `context-pack.json` next to the database);
+- the sender's domain is in the context pack and Google's own
+  Authentication-Results (authserv-id `mx.google.com`) show DKIM or SPF pass for it.
+
+Flagged rows keep their proposal and sort first, but section and group bulk
+accept skip them, and their group opens expanded.
+
+The sent-mail index (`v3/sent.ts`) stores recipients and thread IDs, never
+bodies. Each run tops it up with one `in:sent` list plus header fetches for new
+messages, in parallel with assessment. The first run backfills
+`MAILWARD_SENT_BACKFILL_DAYS` (default 730) in a background follow-up stage
+after the review is usable, then recomputes signals; the page polls until the
+follow-up finishes.
+
 Rows offer TODO, Archive, Trash, Leave, and Done. Done records satisfied attention
 and requires explicit final handling. A different disposition is instance
 feedback; optional chips and notes add context. Completion is distinct from a
@@ -102,7 +123,9 @@ sessions older than two hours are marked failed. Migration history is retained
 so both existing installations and empty fixture databases remain supported.
 
 Active records are `tokens`, `threads`, `runs`, `run_steps`, `actions`, plus
-`v3_policies`, `v3_recipes`, `v3_assessments`, `v3_run_items`, `v3_reviews`, and `v3_call_logs`.
+`v3_policies`, `v3_recipes`, `v3_assessments`, `v3_run_items`, `v3_reviews`, `v3_call_logs`,
+the sent-mail index `v3_sent_messages`/`v3_sent_recipients`, and per-run `v3_signals`.
+Thread rows keep Google's Authentication-Results in `raw_headers`.
 Assessment, review, and Gmail execution are separate records. Policies are
 versioned; reviews retain actor/provenance and link to action receipts.
 

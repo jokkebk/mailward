@@ -59,6 +59,13 @@ export interface Assessment {
   gap: ChoiceAnswer<Gap>;
 }
 
+/** Deterministic evidence that a sender matters to the account holder. */
+export interface RelationshipSignal {
+  kind: 'sent_to' | 'thread_turns' | 'known_contact' | 'known_domain';
+  count?: number;
+  text: string;
+}
+
 export type Lane = 'needs_action' | 'worth_reading' | 'show_me' | 'decision' | 'cleanup';
 
 /** One assessed thread as the review API returns it, joined with any submitted review. */
@@ -93,6 +100,8 @@ export interface ReviewItem {
   execution_status: string | null;
   action_status: string | null;
   review_error: string | null;
+  /** Relationship signals for this run; empty when none. */
+  signals?: RelationshipSignal[];
 }
 
 export interface ReviewDecision {

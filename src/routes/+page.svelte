@@ -4,7 +4,7 @@
   import Icon from '$lib/components/v3/Icon.svelte';
   import type { ReviewDecision, ReviewItem } from '$lib/types/v3';
   import {
-    ACTION_LABEL, APPLIED_LABEL, buildSections, bulkLabel, choiceOf, decide, needsSeen, parseSender, suggestionOf,
+    ACTION_LABEL, APPLIED_LABEL, buildSections, bulkEligible, bulkLabel, choiceOf, decide, needsCheck, needsSeen, parseSender, suggestionOf,
     type Choice, type SectionKey, type Subgroup
   } from '$lib/v3/review';
 
@@ -36,6 +36,10 @@
   const liveById = $derived(new Map(live.map((i) => [i.id, i])));
   const pending = $derived(Object.values(drafts));
   const running = $derived(data.run?.status === 'running');
+  // Background follow-up after the run is reviewable; a step stuck by a server
+  // restart stops counting after ten minutes.
+  const followingUp = $derived((data.steps as { stage: string; status: string; started_at?: number }[])
+    .some((s) => s.stage === 'v3_follow_up' && s.status === 'running' && Date.now() - (s.started_at ?? 0) < 600_000));
   const canApply = $derived(!!pending.length && !busy && data.run?.status === 'completed');
   const anyApplied = $derived(model.reviewed.some((i) => i.action_status === 'applied'));
   const tally = $derived(TALLY_ORDER.map((c) => ({ choice: c, n: pending.filter((d) => choiceOf(d) === c).length })).filter((t) => t.n));
@@ -54,7 +58,7 @@
       if (accountId) { localStorage.setItem('mailward-account', accountId); await refresh(); }
       loaded = true;
     })();
-    const timer = setInterval(() => { if (accountId && running) void refresh(); }, 2000);
+    const timer = setInterval(() => { if (accountId && (running || followingUp)) void refresh(); }, 2000);
     return () => clearInterval(timer);
   });
 
@@ -115,19 +119,17 @@
     drafts = { ...drafts, [item.id]: needsSeen(item, next) ? { ...next, acknowledged: true } : next };
   }
   function acceptAll(rows: ReviewItem[]) {
-    for (const row of rows) {
-      const s = suggestionOf(row);
-      if (!drafts[row.id] && s?.firm) choose(row, s.choice);
-    }
+    // Rows flagged "Check this" keep their proposal but are decided one by one.
+    for (const row of rows) if (!drafts[row.id] && bulkEligible(row)) choose(row, suggestionOf(row)!.choice);
   }
   function clearAll(rows: ReviewItem[]) {
     const ids = new Set(rows.map((r) => r.id));
     drafts = Object.fromEntries(Object.entries(drafts).filter(([id]) => !ids.has(id)));
   }
-  const undecidedFirm = (rows: ReviewItem[]) => rows.filter((r) => !drafts[r.id] && suggestionOf(r)?.firm);
+  const undecidedFirm = (rows: ReviewItem[]) => rows.filter((r) => !drafts[r.id] && bulkEligible(r));
   const decidedCount = (rows: ReviewItem[]) => rows.filter((r) => drafts[r.id]).length;
 
-  function groupCollapsed(section: SectionKey, g: Subgroup) { return collapsed[`${section}:${g.key}`] ?? g.rule; }
+  function groupCollapsed(section: SectionKey, g: Subgroup) { return collapsed[`${section}:${g.key}`] ?? (g.rule && !g.rows.some((r) => needsCheck(r, section))); }
   function toggleGroup(section: SectionKey, g: Subgroup) { collapsed = { ...collapsed, [`${section}:${g.key}`]: !groupCollapsed(section, g) }; }
   function senders(rows: ReviewItem[]) {
     const names = [...new Set(rows.map((r) => parseSender(r.representation.messages[0]?.from ?? '').name))];
@@ -243,7 +245,7 @@
     {#if data.run}
       <span class="runinfo">
         {#if running}<span class="spinner" aria-hidden="true"></span> Checking unread mail…
-        {:else}{data.items.length} unread thread{data.items.length === 1 ? '' : 's'}, assessed {when(data.replay?.assessedAt ?? data.run.started_at)}{#if data.replay}<span class="replay" title="These assessments were replayed from an earlier run">replay</span>{/if}{/if}
+        {:else}{data.items.length} unread thread{data.items.length === 1 ? '' : 's'}, assessed {when(data.replay?.assessedAt ?? data.run.started_at)}{#if data.replay}<span class="replay" title="These assessments were replayed from an earlier run">replay</span>{/if}{#if followingUp}<span class="followup" title="A second look at the clearing pile and decisions is still running; rows may reorder or gain a Check this tag"><span class="spinner" aria-hidden="true"></span> second look…</span>{/if}{/if}
       </span>
     {/if}
     <span class="spacer"></span>
@@ -403,6 +405,7 @@
   .account { color: var(--ink-2); font: inherit; font-size: 12.5px; }
   select.account { height: 28px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 0 .4rem; }
   .runinfo { display: inline-flex; align-items: center; gap: .4rem; color: var(--ink-3); font-size: 12.5px; }
+  .followup { display: inline-flex; align-items: center; gap: .35rem; margin-left: .3rem; }
   .replay { padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; color: var(--ink-3); }
 
   .btn { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; height: 30px; padding: 0 .8rem; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600; text-decoration: none; cursor: pointer; }

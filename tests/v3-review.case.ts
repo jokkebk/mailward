@@ -17,7 +17,7 @@ mock.module('../src/lib/server/gmail/client', () => ({
   async getGmailClient() { if (gmailFailure) throw gmailFailure; return { users: {
     threads: { async get() { return { data: { messages: liveIds.map((id) => ({ id, labelIds: ['INBOX','UNREAD'] })) } }; } },
     messages: {
-      async list() { return { data: { messages: [{ id: 'm2', threadId: 't2' }] } }; },
+      async list({ q }: { q: string }) { return { data: { messages: q.includes('in:sent') ? [] : [{ id: 'm2', threadId: 't2' }] } }; },
       async get() { fullFetches++; return { data: { id: 'm2', labelIds: ['INBOX','UNREAD'], payload: { mimeType: 'text/plain', headers: [
         { name: 'From', value: 'sender@example.test' }, { name: 'To', value: 'a' }, { name: 'Subject', value: 'Read this' }, { name: 'Date', value: new Date().toUTCString() }
       ], body: { data: Buffer.from('Interesting research note').toString('base64url') } } } }; }

@@ -91,7 +91,9 @@ on localhost.
 1. **Check for new mail.** Mailward scans unread inbox threads from the last 30 days.
 2. **Review.** A ring marks the proposal and a filled button marks your choice.
    A dashed ring marks a tentative suggestion on a row Jev couldn't decide.
-   Section buttons accept all remaining proposals in that section.
+   Section buttons accept all remaining proposals in that section, except rows
+   tagged **Check this**: mail headed for Archive or Trash from someone you have
+   written to, or from a known contact. Those are decided one by one.
    **Done** means you've handled the thread, and asks what should happen to it next.
 3. **Apply.** Apply is the only step that changes Gmail. Choices you haven't
    applied survive a reload, and you can undo each applied action.

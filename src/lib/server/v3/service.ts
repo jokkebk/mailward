@@ -13,6 +13,8 @@ import { firstMatch, listRecipes } from './recipes';
 import { ensureAccountSetup } from './settings';
 import { callJev, resolveHandling, RUBRIC_VERSION, TIME_ZONE, V3_MODEL } from './assessment';
 import { prepareThread, REPRESENTATION_VERSION } from './representation';
+import { syncSentMail } from './sent';
+import { authHeadersOf, recordSignals } from './signals';
 import type { Assessment, Representation, ReviewDecision } from '$lib/types/v3';
 
 export function openV3Database(path = process.env.DATABASE_PATH || './data/emails.db'): Database {
@@ -50,11 +52,12 @@ export function listRun(accountId: string, runId?: string) {
     if (!run) return { run: null, policy, setupNeeded: !policy, items: [], calls: [], steps: [] };
     const items = sqlite.query(`SELECT a.*, r.kind AS review_kind, r.disposition AS review_disposition, r.action_id AS review_action_id,
       r.execution_status, r.error AS review_error, r.final_disposition AS review_final_disposition, r.chip AS review_chip,
-      x.status AS action_status FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
+      x.status AS action_status, sg.signals AS signals_json FROM v3_run_items i JOIN v3_assessments a ON i.assessment_id = a.id
       LEFT JOIN v3_reviews r ON r.assessment_id = a.id LEFT JOIN actions x ON x.id = r.action_id
+      LEFT JOIN v3_signals sg ON sg.run_id = i.run_id AND sg.assessment_id = a.id
       WHERE i.run_id = ? AND a.account_id = ? ORDER BY a.priority DESC, a.created_at DESC, a.id`).all(run.id, accountId) as any[];
     const calls = sqlite.query('SELECT model, thread_count, prompt_chars, input_tokens, output_tokens, duration_ms, status, error FROM v3_call_logs WHERE run_id = ?').all(run.id);
-    const steps = sqlite.query("SELECT stage, duration_ms, status, total, error FROM run_steps WHERE run_id = ? AND rule_id IS NULL ORDER BY started_at").all(run.id);
+    const steps = sqlite.query("SELECT stage, duration_ms, status, total, error, started_at FROM run_steps WHERE run_id = ? AND rule_id IS NULL ORDER BY started_at").all(run.id);
     const replayStep = (steps as any[]).find((step) => step.stage.startsWith('v3_replay:'));
     const replaySource = replayStep ? sqlite.query('SELECT started_at FROM runs WHERE id=?').get(replayStep.stage.slice('v3_replay:'.length)) as any : null;
     const assessedPolicy = items[0] ? sqlite.query('SELECT * FROM v3_policies WHERE id=?').get(items[0].policy_id) : null;
@@ -63,7 +66,7 @@ export function listRun(accountId: string, runId?: string) {
     const recipes = new Map((sqlite.query('SELECT key, version, spec FROM v3_recipes WHERE account_id = ?').all(accountId) as { key: string; version: number; spec: string }[])
       .map((r) => { const spec = parse<{ title: string; description?: string }>(r.spec); return [`${r.key}@${r.version}`, { title: spec.title, description: spec.description ?? null }]; }));
     return { run, policy: assessedPolicy ?? policy, setupNeeded: !policy, replay, calls, steps,
-      items: items.map((a) => ({ ...a, representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
+      items: items.map(({ signals_json, ...a }) => ({ ...a, signals: signals_json ? parse(signals_json) : [], representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
         ...(a.assessment_source === 'rule' ? { rule_title: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.title ?? null, rule_description: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.description ?? null } : {}) })) };
   } finally { sqlite.close(); }
 }
@@ -77,16 +80,17 @@ function recentRepresentation(sqlite: Database, accountId: string, threadId: str
   return null;
 }
 
-function upsertThread(sqlite: Database, accountId: string, rep: Representation) {
+/** Thread snapshot; `authResults` (from a fresh fetch) replaces the stored headers, otherwise they are kept. */
+function upsertThread(sqlite: Database, accountId: string, rep: Representation, authResults?: string[]) {
   const first = rep.messages[0];
   if (!first) return;
   const domain = first.from.match(/@([^>\s]+)/)?.[1]?.toLowerCase() ?? '';
   const received = Date.parse(first.date) || Date.now();
   sqlite.query(`INSERT INTO threads (id,account_id,"from",from_domain,"to",subject,snippet,received_at,is_unread,label_ids,message_ids,raw_headers,has_unsubscribe,is_calendar_invite,synced_at)
     VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id,"from"=excluded."from",from_domain=excluded.from_domain,"to"=excluded."to",subject=excluded.subject,snippet=excluded.snippet,received_at=excluded.received_at,is_unread=1,label_ids=excluded.label_ids,message_ids=excluded.message_ids,has_unsubscribe=excluded.has_unsubscribe,is_calendar_invite=excluded.is_calendar_invite,synced_at=excluded.synced_at`).run(
+    ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id,"from"=excluded."from",from_domain=excluded.from_domain,"to"=excluded."to",subject=excluded.subject,snippet=excluded.snippet,received_at=excluded.received_at,is_unread=1,label_ids=excluded.label_ids,message_ids=excluded.message_ids,raw_headers=CASE WHEN excluded.raw_headers = '{}' THEN threads.raw_headers ELSE excluded.raw_headers END,has_unsubscribe=excluded.has_unsubscribe,is_calendar_invite=excluded.is_calendar_invite,synced_at=excluded.synced_at`).run(
     rep.threadId, accountId, first.from, domain, first.to, first.subject, first.body.slice(0, 180), received,
-    JSON.stringify(first.labels), JSON.stringify(rep.messageIds), '{}', first.hasUnsubscribe ? 1 : 0, first.isCalendarInvite ? 1 : 0, Date.now()
+    JSON.stringify(first.labels), JSON.stringify(rep.messageIds), authResults ? JSON.stringify({ 'authentication-results': authResults }) : '{}', first.hasUnsubscribe ? 1 : 0, first.isCalendarInvite ? 1 : 0, Date.now()
   );
 }
 
@@ -127,6 +131,12 @@ async function assessAccount(accountId: string, runId: string, limit: number) {
     const policy = getOrCreatePolicy(sqlite, accountId);
     const recipes = listRecipes(sqlite, accountId, true);
     const gmail = await getGmailClient(accountId);
+    // The sent-mail index tops up alongside the inbox fetch and Jev, so it adds no wait.
+    const sentStarted = Date.now();
+    const sentSync = syncSentMail(sqlite, gmail, accountId).then(
+      (r) => recordStage(sqlite, accountId, runId, 'v3_sent_sync', sentStarted, 'completed', r.added),
+      (error) => { if (isReauthRequired(error)) throw error; recordStage(sqlite, accountId, runId, 'v3_sent_sync', sentStarted, 'failed', 0, error instanceof Error ? error.message : String(error)); });
+    sentSync.catch(() => { /* surfaced when awaited after assessment */ });
     const listed: { id?: string | null; threadId?: string | null }[] = [];
     let pageToken: string | undefined;
     do {
@@ -140,6 +150,7 @@ async function assessAccount(accountId: string, runId: string, limit: number) {
     const fresh: { rep: Representation; key: string }[] = [];
     await mapLimit(entries, 6, async ([threadId, ids]) => {
       let rep = recentRepresentation(sqlite, accountId, threadId, ids);
+      let authResults: string[] | undefined;
       if (!rep) {
         const fetched = new Map<string, any | Error>();
         await mapLimit(ids.slice(0, 4), 3, async (id) => {
@@ -147,8 +158,10 @@ async function assessAccount(accountId: string, runId: string, limit: number) {
           catch (error) { fetched.set(id, error instanceof Error ? error : new Error(String(error))); }
         });
         rep = prepareThread(threadId, ids, fetched);
+        const firstMessage = fetched.get(ids[0]);
+        if (firstMessage && !(firstMessage instanceof Error)) authResults = authHeadersOf(firstMessage);
       }
-      upsertThread(sqlite, accountId, rep);
+      upsertThread(sqlite, accountId, rep, authResults);
       const key = hash({ rep, contextDate: cacheContext(rep) });
       const recipe = firstMatch(recipes, rep);
       if (recipe) {
@@ -177,13 +190,47 @@ async function assessAccount(accountId: string, runId: string, limit: number) {
       }
     });
     recordStage(sqlite, accountId, runId, 'v3_assess', assessStarted, 'completed', fresh.length);
+    await sentSync;
+    recordSignals(sqlite, accountId, runId);
     sqlite.query("UPDATE runs SET status = 'completed', ended_at = ? WHERE id = ?").run(Date.now(), runId);
+    // Review is usable from here; slower extras land in the background and the
+    // page keeps polling until the follow-up stage finishes.
+    await followUp(sqlite, gmail, accountId, runId);
   } catch (error) {
     const reauth = isReauthRequired(error);
     sqlite.query("UPDATE runs SET status = ?, ended_at = ? WHERE id = ?").run(reauth ? 'reauth_required' : 'failed', Date.now(), runId);
     if (reauth) console.warn('v3 run needs Gmail reauthentication. Reconnect Gmail at /auth, then check for new mail.');
     else console.error('v3 run failed:', error);
   } finally { sqlite.close(); }
+}
+
+export const FOLLOW_UP_STAGE = 'v3_follow_up';
+const BACKFILL_STAGE = 'v3_sent_backfill';
+const backfillDays = () => Math.max(1, Number(process.env.MAILWARD_SENT_BACKFILL_DAYS) || 730);
+
+/** Work after the run is reviewable: one-time sent-mail backfill, then signals again. */
+async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGmailClient>>, accountId: string, runId: string) {
+  const started = Date.now();
+  const stepId = crypto.randomUUID();
+  sqlite.query(`INSERT INTO run_steps (id,run_id,account_id,stage,status,started_at,updated_at) VALUES (?,?,?,?,'running',?,?)`).run(stepId, runId, accountId, FOLLOW_UP_STAGE, started, started);
+  const errors: string[] = [];
+  try {
+    if (!sqlite.query("SELECT 1 FROM run_steps WHERE account_id = ? AND stage = ? AND status = 'completed'").get(accountId, BACKFILL_STAGE)) {
+      const backfillStarted = Date.now();
+      try {
+        const result = await syncSentMail(sqlite, gmail, accountId, { sinceMs: Date.now() - backfillDays() * 86_400_000, maxMessages: 5000 });
+        recordStage(sqlite, accountId, runId, BACKFILL_STAGE, backfillStarted, result.failed ? 'failed' : 'completed', result.added, result.failed ? `${result.failed} messages not indexed` : null);
+        recordSignals(sqlite, accountId, runId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        errors.push(`backfill: ${message}`);
+        recordStage(sqlite, accountId, runId, BACKFILL_STAGE, backfillStarted, 'failed', 0, message);
+      }
+    }
+  } finally {
+    sqlite.query('UPDATE run_steps SET status = ?, error = ?, duration_ms = ?, updated_at = ?, ended_at = ? WHERE id = ?')
+      .run(errors.length ? 'failed' : 'completed', errors.join('; ') || null, Date.now() - started, Date.now(), Date.now(), stepId);
+  }
 }
 
 function insertAssessment(sqlite: Database, accountId: string, runId: string, policyId: string, item: { rep: Representation; key: string }, result: Assessment | Error, actualModel: string | null = null) {

@@ -72,6 +72,22 @@ export function suggestionOf(item: ReviewItem): { choice: Handling; firm: boolea
   return null;
 }
 
+// ── Check this ──────────────────────────────────────────────────────────────
+// Rows headed out of the inbox that carry evidence the sender matters. They keep
+// their proposal, but bulk accept passes them by so each gets a look.
+
+const CLEARING: SectionKey[] = ['show_me', 'archive', 'trash'];
+
+/** Why a clearing row deserves a look; empty when it does not. */
+export function checkReasons(item: ReviewItem, section: SectionKey | null = sectionOf(item)): string[] {
+  if (!section || !CLEARING.includes(section)) return [];
+  return (item.signals ?? []).map((s) => s.text);
+}
+export const needsCheck = (item: ReviewItem, section: SectionKey | null = sectionOf(item)) => checkReasons(item, section).length > 0;
+
+/** Rows a section or group bulk accept may decide: firm proposals not flagged for a look. */
+export const bulkEligible = (item: ReviewItem) => !!suggestionOf(item)?.firm && !needsCheck(item);
+
 export function kindFor(item: ReviewItem, disposition: Handling): ReviewKind {
   if (disposition === 'leave') return 'skip';
   const suggestion = suggestionOf(item);
@@ -124,7 +140,7 @@ export function receivedAt(item: ReviewItem): number {
 
 function byImportance(section: SectionKey) {
   return (a: ReviewItem, b: ReviewItem) =>
-    weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
+    Number(needsCheck(b, section)) - Number(needsCheck(a, section)) || weight(b, section) - weight(a, section) || receivedAt(b) - receivedAt(a) || a.id.localeCompare(b.id);
 }
 
 // ── Sections and category groups ────────────────────────────────────────────
@@ -165,7 +181,8 @@ function subgroupsOf(rows: ReviewItem[], section: SectionKey): Subgroup[] {
   // Groups follow their most important member, so a risky trash candidate
   // surfaces its whole category first. Rule matches trail Jev-assessed mail.
   const top = (g: Subgroup) => weight(g.rows[0], section);
-  return [...map.values()].sort((a, b) => Number(a.rule) - Number(b.rule) || top(b) - top(a) || b.rows.length - a.rows.length || a.key.localeCompare(b.key));
+  const flagged = (g: Subgroup) => Number(g.rows.some((r) => needsCheck(r, section)));
+  return [...map.values()].sort((a, b) => flagged(b) - flagged(a) || Number(a.rule) - Number(b.rule) || top(b) - top(a) || b.rows.length - a.rows.length || a.key.localeCompare(b.key));
 }
 
 export function buildSections(items: ReviewItem[]): { sections: SectionView[]; reviewed: ReviewItem[] } {
@@ -256,6 +273,8 @@ export function reasonSentence(item: ReviewItem): string {
 /** Short tags explaining a row beyond its section; empty for the ordinary case. */
 export function rowTags(item: ReviewItem, section: SectionKey): { text: string; tone: 'warn' | 'time' | 'muted'; title?: string }[] {
   const tags: { text: string; tone: 'warn' | 'time' | 'muted'; title?: string }[] = [];
+  const check = checkReasons(item, section);
+  if (check.length) tags.push({ text: 'Check this', tone: 'warn', title: check.join(' · ') });
   if (item.status === 'unresolved') {
     const gap = item.reason.match(/^Needs (.+)$/)?.[1];
     tags.push({ text: UNRESOLVED_LABEL[item.reason] ?? (gap ? GAP_LABEL[gap] ?? item.reason : item.reason), tone: 'warn', title: item.error ? `${item.reason}: ${item.error}` : item.reason });

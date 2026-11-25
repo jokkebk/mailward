@@ -153,7 +153,7 @@ describe('guidance cards and setup', () => {
       require('fs').writeFileSync(`${dir}/meta/_journal.json`, JSON.stringify({ version: '7', dialect: 'sqlite', entries }));
       for (const e of entries) require('fs').copyFileSync(`drizzle/${e.tag}.sql`, `${dir}/${e.tag}.sql`);
     };
-    write(all.filter((e: any) => e.tag !== '0009_v3_settings'));
+    write(all.filter((e: any) => e.idx < 9));
     migrate(drizzle(sqlite), { migrationsFolder: dir });
     sqlite.query("INSERT INTO tokens (id,access_token,refresh_token,expires_at) VALUES ('old','x','y',1)").run();
     sqlite.query("INSERT INTO v3_policies (id,account_id,version_no,text,created_at) VALUES ('p','old',1,'text',1)").run();
