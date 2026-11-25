@@ -23,8 +23,12 @@ export const SECTIONS: SectionDef[] = [
   { key: 'trash', title: 'Trash', hint: 'No attention needed and nothing worth keeping', bulk: 'trash' }
 ];
 
-/** "Trash all 34", or "Trash remaining 20" once some rows have their own decision. */
-export function bulkLabel(action: Handling, n: number, all: boolean): string {
+/**
+ * "Trash all 34", "Trash remaining 20" once some rows have their own decision,
+ * or "Trash 5 of 7" when undecided rows tagged Check this are held back.
+ */
+export function bulkLabel(action: Handling, n: number, all: boolean, of?: number): string {
+  if (!all && of) return action === 'label_todo' ? `Mark ${n} of ${of} TODO` : `${ACTION_LABEL[action]} ${n} of ${of}`;
   const scope = all ? 'all' : 'remaining';
   return action === 'label_todo' ? `Mark ${scope} ${n} TODO` : `${ACTION_LABEL[action]} ${scope} ${n}`;
 }

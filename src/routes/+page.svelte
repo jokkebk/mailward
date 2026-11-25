@@ -297,7 +297,8 @@
               <span class="spacer"></span>
               {#if done}<span class="progress">{done} of {s.rows.length} decided</span>{/if}
               {#if s.def.bulk && firm.length}
-                <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows)}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length)}</button>
+                {@const held = s.rows.filter((r) => !drafts[r.id] && needsCheck(r, s.def.key)).length}
+                <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows)} title={held ? `${held} tagged Check this ${held === 1 ? 'is' : 'are'} left for you to decide` : undefined}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length, held && !done ? s.rows.length : undefined)}</button>
               {:else if done}
                 <button class="quiet" onclick={() => clearAll(s.rows)}>Clear</button>
               {/if}

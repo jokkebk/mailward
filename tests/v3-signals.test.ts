@@ -153,3 +153,10 @@ describe('Check this on the review page', () => {
     expect(trash.groups!.map((g) => g.key)).toEqual(['sales', 'notification']);
   });
 });
+
+test('bulk labels say when flagged rows are held back', async () => {
+  const { bulkLabel } = await import('../src/lib/v3/review');
+  expect(bulkLabel('trash', 5, false, 7)).toBe('Trash 5 of 7');
+  expect(bulkLabel('trash', 5, false)).toBe('Trash remaining 5');
+  expect(bulkLabel('archive', 3, true, 3)).toBe('Archive all 3');
+});
