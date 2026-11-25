@@ -33,7 +33,7 @@ function dist<T extends string>(options: readonly T[], choice: T, conf = .9) {
 }
 const answer = <T extends string>(options: readonly T[], choice: T, conf = .9) => ({ type: 'choice' as const, choice, confidence: conf, probabilities: dist(options, choice, conf) });
 const score = (n: number) => ({ type: 'score' as const, score: n, confidence: .9, probabilities: dist(['0','1','2','3'], String(n)) });
-type Example = [subject: string, body: string, from: string, category: Category, attention: Attention, retention: Retention, urgency: number, relevance: number, hoursAgo: number, gap?: Gap];
+type Example = [subject: string, body: string, from: string, category: Category, attention: Attention, retention: Retention, urgency: number, relevance: number, hoursAgo: number, gap?: Gap, attentionConf?: number];
 // A plausible morning inbox: one or two rows per section, cleanup grouped by category.
 const examples: Example[] = [
   ['Contract renewal — can you confirm by Friday?','Hi! Our agreement renews on the 1st. Could you confirm the updated seat count by Friday so legal can send the final version?\n\nThanks, Maria','Maria Lindqvist <maria@northwind.test>','conversation','act','keep',3,3,1],
@@ -42,7 +42,7 @@ const examples: Example[] = [
   ['Agents that check their own work','This week: why self-verification beats bigger prompts, and three patterns from production teams.','Lumen Weekly <digest@lumen.test>','newsletter','read','disposable',0,3,7],
   ['Reminder: 2 expense reports awaiting approval','You have 2 expense reports waiting. Approvals are handled in the HR portal.','HR Portal <noreply@hrportal.test>','notification','glance','disposable',1,1,9],
   ['See attached','Here you go.','Jordan Kim <jordan@partner.test>','other','unclear','unclear',1,1,10,'attachment'],
-  ['Speakers wanted: Nordic AI meetup','We are curating talks for our spring meetup. Interested in presenting your platform to 300 attendees? Sponsor packages from €2,500.','Meetup Crew <hello@nordicai.test>','sales','unclear','unclear',0,1,11],
+  ['Speakers wanted: Nordic AI meetup','We are curating talks for our spring meetup. Interested in presenting your platform to 300 attendees? Sponsor packages from €2,500.','Meetup Crew <hello@nordicai.test>','sales','none','disposable',0,1,11,'sufficient',.45],
   ['Thanks for the intro!','Great to meet Sam yesterday. No action needed, just wanted to say thanks.','Priya Shah <priya@partner.test>','conversation','none','disposable',0,1,13],
   ['Payment failed: example-app.test renewal','We could not charge your card for the domain renewal. The domain expires in 9 days.','Registrar <billing@registrar.test>','notification','none','disposable',0,0,15],
   ['Your monthly statement is ready','Your September statement for account ending 0042 is now available in online banking.','Fjord Bank <alerts@fjordbank.test>','transaction','none','keep',0,1,12],
@@ -53,14 +53,14 @@ const examples: Example[] = [
   ['Your trial ends soon — 30% off annual plans','Upgrade before Sunday and keep every feature.','Spark CRM <hello@sparkcrm.test>','sales','none','disposable',0,0,22]
 ];
 const ids = new Map<string, string>();
-for (const [subject, body, from, category, attention, retention, urgency, relevance, hoursAgo, gap = 'sufficient'] of examples) {
+for (const [subject, body, from, category, attention, retention, urgency, relevance, hoursAgo, gap = 'sufficient', attentionConf] of examples) {
   const at = Date.now() - hoursAgo * 3600_000;
   const id = crypto.randomUUID(); const mid = crypto.randomUUID();
   const message = { id: mid, labelIds: ['INBOX','UNREAD'], payload: { mimeType: 'text/plain', headers: [
     { name: 'From', value: from }, { name: 'To', value: account }, { name: 'Subject', value: subject }, { name: 'Date', value: new Date(at).toUTCString() }
   ], body: { data: Buffer.from(body).toString('base64url') } } };
   const rep = prepareThread(id,[mid],new Map([[mid,message]]));
-  const assessment: Assessment = { category: answer(CATEGORIES, category), attention: answer(ATTENTION, attention, attention === 'unclear' ? .4 : .9),
+  const assessment: Assessment = { category: answer(CATEGORIES, category), attention: answer(ATTENTION, attention, attentionConf ?? (attention === 'unclear' ? .4 : .9)),
     retention: answer(RETENTION, retention), urgency: score(urgency), relevance: score(relevance), gap: answer(GAPS, gap) };
   const handling = resolveHandling(assessment,rep);
   sqlite.query(`INSERT INTO threads (id,account_id,"from",from_domain,"to",subject,snippet,received_at,is_unread,label_ids,message_ids,synced_at)
@@ -72,18 +72,29 @@ for (const [subject, body, from, category, attention, retention, urgency, releva
   ids.set(subject, aid);
 }
 // Second-look evidence as a finished follow-up would leave it: a relationship
-// signal and a Luna flag on Trash rows, and Luna's order for undecided rows.
+// signal, and Luna's own handling choice for every Jev-assessed row.
 const signal = sqlite.query('INSERT OR REPLACE INTO v3_signals VALUES (?,?,?,?)');
 for (const aid of ids.values()) signal.run(runId, aid, '[]', Date.now());
 signal.run(runId, ids.get('Thanks for the intro!')!, JSON.stringify([{ kind: 'sent_to', count: 5, text: "You've written to them 5×" }]), Date.now());
-const opinion = sqlite.query(`INSERT OR REPLACE INTO v3_second_opinions (id,account_id,run_id,assessment_id,kind,model,prompt_version,verdict,p,note,flagged,threshold,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-const lunaSays: [string, 'clearing' | 'decision', string, number, string, boolean][] = [
-  ['Payment failed: example-app.test renewal', 'clearing', 'check', .91, 'Failed payment on a domain you own', true],
-  ['Weekly uptime summary', 'clearing', 'fine', .03, '', false],
-  ['Speakers wanted: Nordic AI meetup', 'decision', 'trash', .72, 'Sponsorship pitch, no personal request', false],
-  ['See attached', 'decision', 'todo', .64, 'A partner sent a file you may be waiting for', false]
-];
-for (const [subject, kind, verdict, p, note, flagged] of lunaSays) opinion.run(crypto.randomUUID(), account, runId, ids.get(subject)!, kind, 'gpt-6-luna', 1, verdict, p, note || null, flagged ? 1 : 0, kind === 'clearing' ? .8 : null, Date.now());
+const opinion = sqlite.query(`INSERT OR REPLACE INTO v3_second_opinions (id,account_id,run_id,assessment_id,kind,model,prompt_version,verdict,p,note,flagged,threshold,created_at) VALUES (?,?,?,?,'handling','gpt-6-luna',2,?,?,?,?,.6,?)`);
+const lunaSays: Record<string, [verdict: string, p: number, note: string, conflict?: boolean]> = {
+  'Contract renewal — can you confirm by Friday?': ['todo', .95, 'Customer asks you to confirm seats'],
+  'Invoice INV-20931 for September': ['archive', .7, 'Invoice record; payment may be automatic', true],
+  'Quick review of the onboarding doc?': ['todo', .85, 'Teammate asks for a review before Thursday'],
+  'Agents that check their own work': ['read', .7, 'Newsletter on a topic you follow'],
+  'See attached': ['todo', .64, 'A partner sent a file you may be waiting for'],
+  'Speakers wanted: Nordic AI meetup': ['trash', .8, 'Sponsorship pitch, no personal request'],
+  'Reminder: 2 expense reports awaiting approval': ['trash', .7, 'Routine reminder'],
+  'Your monthly statement is ready': ['archive', .9, 'Bank statement record'],
+  'Itinerary: Helsinki → Berlin, 14 Oct': ['archive', .9, 'Travel booking'],
+  'Thanks for the intro!': ['trash', .7, 'Thank-you note, nothing to do'],
+  'Payment failed: example-app.test renewal': ['todo', .91, 'Failed payment on a domain you own', true],
+  'Weekly uptime summary': ['trash', .95, 'Routine status report'],
+  'Build passed: main #4812': ['trash', .97, 'Routine CI notice'],
+  'Webinar: scaling your data stack': ['trash', .9, 'Event promotion'],
+  'Your trial ends soon — 30% off annual plans': ['trash', .93, 'Upsell']
+};
+for (const [subject, [verdict, p, note, conflict]] of Object.entries(lunaSays)) opinion.run(crypto.randomUUID(), account, runId, ids.get(subject)!, verdict, p, note, conflict ? 1 : 0, Date.now());
 sqlite.query(`INSERT INTO run_steps (id,run_id,account_id,stage,status,started_at,updated_at,ended_at,duration_ms) VALUES (?,?,?,'v3_follow_up','completed',?,?,?,?)`).run(crypto.randomUUID(), runId, account, Date.now(), Date.now(), Date.now(), 18_000);
 // Recipe matches skip Jev, as in a real run.
 const recipes = listRecipes(sqlite, account, true);
