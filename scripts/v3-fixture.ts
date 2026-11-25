@@ -42,6 +42,9 @@ const examples: Example[] = [
   ['Agents that check their own work','This week: why self-verification beats bigger prompts, and three patterns from production teams.','Lumen Weekly <digest@lumen.test>','newsletter','read','disposable',0,3,7],
   ['Reminder: 2 expense reports awaiting approval','You have 2 expense reports waiting. Approvals are handled in the HR portal.','HR Portal <noreply@hrportal.test>','notification','glance','disposable',1,1,9],
   ['See attached','Here you go.','Jordan Kim <jordan@partner.test>','other','unclear','unclear',1,1,10,'attachment'],
+  ['Speakers wanted: Nordic AI meetup','We are curating talks for our spring meetup. Interested in presenting your platform to 300 attendees? Sponsor packages from €2,500.','Meetup Crew <hello@nordicai.test>','sales','unclear','unclear',0,1,11],
+  ['Thanks for the intro!','Great to meet Sam yesterday. No action needed, just wanted to say thanks.','Priya Shah <priya@partner.test>','conversation','none','disposable',0,1,13],
+  ['Payment failed: example-app.test renewal','We could not charge your card for the domain renewal. The domain expires in 9 days.','Registrar <billing@registrar.test>','notification','none','disposable',0,0,15],
   ['Your monthly statement is ready','Your September statement for account ending 0042 is now available in online banking.','Fjord Bank <alerts@fjordbank.test>','transaction','none','keep',0,1,12],
   ['Itinerary: Helsinki → Berlin, 14 Oct','Booking ABX42Q confirmed. Departure 08:05, seat 12C.','Travel Desk <trips@traveldesk.test>','transaction','none','keep',0,2,14],
   ['Weekly uptime summary','All 14 monitors healthy. Average response time 182 ms.','Status Bot <status@uptime.test>','notification','none','disposable',0,0,16],
@@ -49,6 +52,7 @@ const examples: Example[] = [
   ['Webinar: scaling your data stack','Join our product team live next Tuesday for a 45-minute deep dive.','CloudCo Events <events@cloudco.test>','sales','none','disposable',0,0,20],
   ['Your trial ends soon — 30% off annual plans','Upgrade before Sunday and keep every feature.','Spark CRM <hello@sparkcrm.test>','sales','none','disposable',0,0,22]
 ];
+const ids = new Map<string, string>();
 for (const [subject, body, from, category, attention, retention, urgency, relevance, hoursAgo, gap = 'sufficient'] of examples) {
   const at = Date.now() - hoursAgo * 3600_000;
   const id = crypto.randomUUID(); const mid = crypto.randomUUID();
@@ -65,7 +69,22 @@ for (const [subject, body, from, category, attention, retention, urgency, releva
   sqlite.query(`INSERT INTO v3_assessments (id,account_id,thread_id,input_key,policy_id,rubric_version,model,actual_model,representation,answers,proposed_action,final_action,lane,reason,priority,status,created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(aid,account,id,mid,policyId,1,V3_MODEL,V3_MODEL,JSON.stringify(rep),JSON.stringify(assessment),handling.action,handling.finalAction,handling.lane,handling.reason,handling.priority,handling.status,Date.now());
   sqlite.query('INSERT INTO v3_run_items VALUES (?,?)').run(runId,aid);
+  ids.set(subject, aid);
 }
+// Second-look evidence as a finished follow-up would leave it: a relationship
+// signal and a Luna flag on Trash rows, and Luna's order for undecided rows.
+const signal = sqlite.query('INSERT OR REPLACE INTO v3_signals VALUES (?,?,?,?)');
+for (const aid of ids.values()) signal.run(runId, aid, '[]', Date.now());
+signal.run(runId, ids.get('Thanks for the intro!')!, JSON.stringify([{ kind: 'sent_to', count: 5, text: "You've written to them 5×" }]), Date.now());
+const opinion = sqlite.query(`INSERT OR REPLACE INTO v3_second_opinions (id,account_id,run_id,assessment_id,kind,model,prompt_version,verdict,p,note,flagged,threshold,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+const lunaSays: [string, 'clearing' | 'decision', string, number, string, boolean][] = [
+  ['Payment failed: example-app.test renewal', 'clearing', 'check', .91, 'Failed payment on a domain you own', true],
+  ['Weekly uptime summary', 'clearing', 'fine', .03, '', false],
+  ['Speakers wanted: Nordic AI meetup', 'decision', 'trash', .72, 'Sponsorship pitch, no personal request', false],
+  ['See attached', 'decision', 'todo', .64, 'A partner sent a file you may be waiting for', false]
+];
+for (const [subject, kind, verdict, p, note, flagged] of lunaSays) opinion.run(crypto.randomUUID(), account, runId, ids.get(subject)!, kind, 'gpt-6-luna', 1, verdict, p, note || null, flagged ? 1 : 0, kind === 'clearing' ? .8 : null, Date.now());
+sqlite.query(`INSERT INTO run_steps (id,run_id,account_id,stage,status,started_at,updated_at,ended_at,duration_ms) VALUES (?,?,?,'v3_follow_up','completed',?,?,?,?)`).run(crypto.randomUUID(), runId, account, Date.now(), Date.now(), Date.now(), 18_000);
 // Recipe matches skip Jev, as in a real run.
 const recipes = listRecipes(sqlite, account, true);
 const ruleMail: [string, string, string][] = [
