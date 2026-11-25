@@ -149,6 +149,14 @@ Thread rows keep Google's Authentication-Results in `raw_headers`.
 Assessment, review, and Gmail execution are separate records. Policies are
 versioned; reviews retain actor/provenance and link to action receipts.
 
+After each run, follow-up stage, Apply and Undo, `v3/export.ts` rewrites
+`review-state.json` atomically (mode 600) in `MAILWARD_EXPORT_DIR`, default
+`export/` next to the database. It holds the latest run per account in
+structured form for tools that must not see mail: thread and assessment IDs,
+section, proposal, review and execution, Jev's choices and probabilities, sender
+address and domain, signal kinds, Luna's verdict, and the subject cut to 80
+characters. It never includes bodies, snippets, links, reasons or notes.
+
 `src/lib/server/gmail/execution.ts` applies thread-level actions and records
 `prior_state` for undo. Archive clears INBOX and UNREAD; Trash uses Gmail trash,
 never permanent deletion; TODO adds the label and preserves unread state. Undo

@@ -16,6 +16,7 @@ import { prepareThread, REPRESENTATION_VERSION } from './representation';
 import { syncSentMail } from './sent';
 import { authHeadersOf, recordSignals } from './signals';
 import { lunaConfig, opinionOf, secondOpinion } from './luna';
+import { writeReviewExport } from './export';
 import type { Assessment, Representation, ReviewDecision } from '$lib/types/v3';
 
 export function openV3Database(path = process.env.DATABASE_PATH || './data/emails.db'): Database {
@@ -197,6 +198,7 @@ async function assessAccount(accountId: string, runId: string, limit: number) {
     await sentSync;
     recordSignals(sqlite, accountId, runId);
     sqlite.query("UPDATE runs SET status = 'completed', ended_at = ? WHERE id = ?").run(Date.now(), runId);
+    writeReviewExport(sqlite);
     // Review is usable from here; slower extras land in the background and the
     // page keeps polling until the follow-up stage finishes.
     await followUp(sqlite, gmail, accountId, runId);
@@ -250,6 +252,7 @@ async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGm
   } finally {
     sqlite.query('UPDATE run_steps SET status = ?, error = ?, duration_ms = ?, updated_at = ?, ended_at = ? WHERE id = ?')
       .run(errors.length ? 'failed' : 'completed', errors.join('; ') || null, Date.now() - started, Date.now(), Date.now(), stepId);
+    writeReviewExport(sqlite);
   }
 }
 
@@ -323,6 +326,7 @@ export async function submitReviewedSet(accountId: string, runId: string, decisi
       sqlite.query('UPDATE v3_reviews SET action_id = ?, execution_status = ?, error = ? WHERE id = ?').run(applied.actionId ?? null, applied.status, applied.error ?? null, reviewId);
       out.push({ assessmentId: d.assessmentId, status: applied.status, actionId: applied.actionId, error: applied.error });
     }
+    writeReviewExport(sqlite);
     return out;
   } finally { sqlite.close(); }
 }
@@ -334,6 +338,7 @@ export async function undoReviewedAction(accountId: string, actionId: string) {
     if (!review) throw new ReviewError('Review action not found', 404);
     const result = await undoAction(accountId, actionId);
     if (result.status === 'applied') sqlite.query("UPDATE v3_reviews SET execution_status = 'undone' WHERE account_id = ? AND action_id = ?").run(accountId, actionId);
+    writeReviewExport(sqlite);
     return result;
   } finally { sqlite.close(); }
 }

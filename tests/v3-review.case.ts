@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:te
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
-import { unlinkSync } from 'fs';
+import { rmSync, unlinkSync } from 'fs';
 
 mock.module('$env/dynamic/private', () => ({ env: process.env }));
 const dbPath = `/tmp/mailward-v3-review-${process.pid}-${Date.now()}.db`;
 process.env.DATABASE_PATH = dbPath;
+process.env.MAILWARD_EXPORT_DIR = `/tmp/mailward-v3-review-export-${process.pid}-${Date.now()}`;
 const mutations: string[] = [];
 const labelChanges: { add: string[]; remove: string[] }[] = [];
 let actionFailure: Error | null = null;
@@ -53,7 +54,7 @@ beforeAll(() => {
   sqlite.query('INSERT INTO v3_run_items VALUES (?,?)').run('r','a3');
   sqlite.close();
 });
-afterAll(() => { try { unlinkSync(dbPath); } catch {} });
+afterAll(() => { try { unlinkSync(dbPath); } catch {} rmSync(process.env.MAILWARD_EXPORT_DIR!, { recursive: true, force: true }); });
 
 describe('v3 reviewed set', () => {
   test('expired Gmail authorization ends the run with a reconnect notice and allows another check', async () => {
