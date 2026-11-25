@@ -96,8 +96,9 @@ If you set `OPENAI_API_KEY`, OpenAI becomes a second processor of your mail.
 After each check, Mailward sends the threads proposed for Archive or Trash, and
 those it couldn't decide, to your `OPENAI_MODEL` for a second look. Each thread
 is sent as headers and up to 1,500 characters of body text, together with your
-guidance. Your own sent mail is indexed locally by recipient only; its bodies are
-never stored.
+guidance. Your own sent mail is indexed locally by recipient only. The text you
+wrote in the last two weeks, with quoted replies removed, is also sent to the
+model to list your commitments. Only the short paraphrases are stored.
 
 ## Daily use
 

@@ -108,7 +108,7 @@ describe('relationship signals', () => {
     sqlite.query("INSERT INTO runs (id,account_id,started_at,scope,status) VALUES ('r',?,1,'v3','completed')").run(account);
     sqlite.query("INSERT INTO v3_policies (id,account_id,version_no,text,created_at) VALUES ('p',?,1,'x',1)").run(account);
     for (const [id, at] of [['s1', 1], ['s2', 2]] as const) {
-      sqlite.query('INSERT INTO v3_sent_messages VALUES (?,?,?,?,?)').run(account, id, 'other', at, at);
+      sqlite.query('INSERT INTO v3_sent_messages (account_id,message_id,thread_id,sent_at,synced_at) VALUES (?,?,?,?,?)').run(account, id, 'other', at, at);
       sqlite.query('INSERT INTO v3_sent_recipients VALUES (?,?,?)').run(account, id, 'maria@northwind.test');
     }
     const rep = (from: string) => JSON.stringify({ version: 3, threadId: 't', messageIds: ['m'], omittedUnread: 0, unavailable: [], messages: [{ from }] });

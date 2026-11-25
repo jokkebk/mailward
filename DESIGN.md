@@ -88,6 +88,16 @@ nothing can move toward Trash. Verdicts are stored in `v3_second_opinions` and
 reused for the same assessment, model and prompt version. `v3-report` shows how
 often flagged rows were kept.
 
+The same stage extracts **commitments** from sent mail of the last
+`MAILWARD_COMMITMENTS_DAYS` (default 14), at most 30 new messages per run
+(`v3/commitments.ts`). Bodies are fetched only for those messages. Quoted
+history is cut deterministically before the model sees anything: Gmail, Apple
+and Outlook quote wrappers, "On … wrote:" and "… kirjoitti:" attributions,
+`>` lines, forwarded sections, From/Sent and Lähettäjä headers, and the
+signature. Luna lists the owner's own promises as paraphrases of at most 100
+characters with an optional due date. Only paraphrases are stored
+(`v3_commitments`), and each message is processed once.
+
 Flagged rows keep their proposal and sort first, but section and group bulk
 accept skip them, and their group opens expanded.
 
@@ -144,7 +154,7 @@ so both existing installations and empty fixture databases remain supported.
 
 Active records are `tokens`, `threads`, `runs`, `run_steps`, `actions`, plus
 `v3_policies`, `v3_recipes`, `v3_assessments`, `v3_run_items`, `v3_reviews`, `v3_call_logs`,
-the sent-mail index `v3_sent_messages`/`v3_sent_recipients`, per-run `v3_signals`, and `v3_second_opinions`.
+the sent-mail index `v3_sent_messages`/`v3_sent_recipients`, per-run `v3_signals`, `v3_second_opinions`, and `v3_commitments`.
 Thread rows keep Google's Authentication-Results in `raw_headers`.
 Assessment, review, and Gmail execution are separate records. Policies are
 versioned; reviews retain actor/provenance and link to action receipts.
@@ -155,7 +165,8 @@ After each run, follow-up stage, Apply and Undo, `v3/export.ts` rewrites
 structured form for tools that must not see mail: thread and assessment IDs,
 section, proposal, review and execution, Jev's choices and probabilities, sender
 address and domain, signal kinds, Luna's verdict, and the subject cut to 80
-characters. It never includes bodies, snippets, links, reasons or notes.
+characters, plus commitments from the last 30 days. It never includes bodies,
+snippets, links, reasons or notes.
 
 `src/lib/server/gmail/execution.ts` applies thread-level actions and records
 `prior_state` for undo. Archive clears INBOX and UNREAD; Trash uses Gmail trash,

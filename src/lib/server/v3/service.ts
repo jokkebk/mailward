@@ -17,6 +17,7 @@ import { syncSentMail } from './sent';
 import { authHeadersOf, recordSignals } from './signals';
 import { lunaConfig, opinionOf, secondOpinion } from './luna';
 import { writeReviewExport } from './export';
+import { scanCommitments } from './commitments';
 import type { Assessment, Representation, ReviewDecision } from '$lib/types/v3';
 
 export function openV3Database(path = process.env.DATABASE_PATH || './data/emails.db'): Database {
@@ -216,7 +217,8 @@ const backfillDays = () => Math.max(1, Number(process.env.MAILWARD_SENT_BACKFILL
 
 /**
  * Work after the run is reviewable, side by side: the one-time sent-mail
- * backfill (then signals again) and Luna's second look.
+ * backfill (then signals again), Luna's second look, and commitments from
+ * recent sent mail.
  */
 async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGmailClient>>, accountId: string, runId: string) {
   const started = Date.now();
@@ -247,6 +249,10 @@ async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGm
       luna && stage('v3_second_opinion', async () => {
         const result = await secondOpinion(sqlite, accountId, runId, luna);
         return { total: result.flagged, errors: result.errors };
+      }),
+      luna && stage('v3_commitments', async () => {
+        const result = await scanCommitments(sqlite, gmail, accountId, runId, luna);
+        return { total: result.found, errors: result.errors };
       })
     ]);
   } finally {

@@ -3,11 +3,13 @@ import { mkdirSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import type { Assessment, Representation, ReviewItem } from '$lib/types/v3';
 import { parseSender, sectionOf } from '../../v3/review';
+import { recentCommitments } from './commitments';
 
 // Structured review state for downstream tools that must not see mail content.
 // Per thread: ids, sections, proposals, decisions, Jev's probabilities, sender
 // address and domain, signal kinds, Luna's verdict and a short subject. Never
-// bodies, snippets, reasons or notes. Rewritten atomically after each run,
+// bodies, snippets, reasons or notes. Commitments from the owner's own sent mail
+// (last 30 days) are included as paraphrases of at most 100 characters. Rewritten atomically after each run,
 // follow-up, Apply and Undo.
 
 export const EXPORT_SCHEMA = 'mailward.review-state/1';
@@ -68,7 +70,8 @@ export function buildReviewExport(sqlite: Database, now = Date.now()) {
         subject: clip(rep.messages[0]?.subject ?? '', SUBJECT_CHARS)
       };
     });
-    return [{ account, run: { id: run.id, status: run.status, startedAt: iso(run.started_at), endedAt: iso(run.ended_at), followUp: followUp?.status ?? null }, threads }];
+    return [{ account, run: { id: run.id, status: run.status, startedAt: iso(run.started_at), endedAt: iso(run.ended_at), followUp: followUp?.status ?? null }, threads,
+      commitments: recentCommitments(sqlite, account, 30, now) }];
   });
   return { schema: EXPORT_SCHEMA, generatedAt: new Date(now).toISOString(), accounts };
 }
