@@ -250,7 +250,7 @@
     {/if}
     <span class="spacer"></span>
     {#if accountId}<a class="quiet" href="/settings" title={data.policy ? `Guidance v${data.policy.version_no}, recipes and history` : 'Set up guidance and recipes'}><Icon name="gear" size={13} /> Settings</a>{/if}
-    {#if data.run}<button class="btn" disabled={!accountId || busy || running} onclick={start}><Icon name="refresh" size={13} /> Check for new mail</button>{/if}
+    {#if data.run}<button class="btn" disabled={!accountId || busy || running || followingUp} title={followingUp ? 'Available once the second look finishes' : undefined} onclick={start}><Icon name="refresh" size={13} /> Check for new mail</button>{/if}
   </header>
 
   {#if data.run?.status === 'reauth_required'}
