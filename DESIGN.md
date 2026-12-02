@@ -59,7 +59,8 @@ Applied, failed, and undone receipts reflect the execution ledger.
 
 **Jev and Luna.** Jev proposes; Luna (`v3/luna.ts`, the OpenAI model in
 `OPENAI_MODEL`, when `OPENAI_API_KEY` is set) independently picks todo, read,
-archive or trash for every Jev-assessed row. Recipe matches are deterministic
+archive or trash for **Needs a decision** and ordinary **Trash** proposals without
+a relationship flag. Recipe matches are deterministic
 and never sent. Luna's choice counts when its confidence is at least
 `MAILWARD_SECOND_OPINION_THRESHOLD` (default 0.6). Todo and read both mean TODO.
 The row toggle shows Jev's proposal as a ring and Luna's choice as a dot, so a
@@ -82,8 +83,9 @@ Relationship signals (`v3/signals.ts`) need no model and no per-email Gmail call
 - the sender's domain is in the context pack and Google's own
   Authentication-Results (authserv-id `mx.google.com`) show DKIM or SPF pass for it.
 
-Luna runs in the background follow-up stage, side by side with the backfill, in
-batches of 40 through the Responses API with no tools and a strict JSON schema.
+Luna runs in the background follow-up stage after the one-time backfill refreshes
+relationship signals. It uses batches of 40 through the Responses API with no
+tools and a strict JSON schema.
 It sees the guidance text and each row's headers and clipped body as data that
 the prompt marks untrusted, never Jev's verdict. Rows in a batch share a prompt,
 so a hostile email could at most sway other rows' choices; a disagreement only

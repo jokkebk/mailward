@@ -39,8 +39,9 @@ user guide; [DESIGN.md](DESIGN.md) describes the architecture and
   `v3/assessment.ts` holds the six questions, the direct TypeSafe API call, and
   `resolveHandling`, which maps answers to a section and proposal.
 - **Second look**: after a run is reviewable, `v3/luna.ts` (OpenAI `OPENAI_MODEL`,
-  batched, tool-less, schema-constrained) picks its own handling for each
-  Jev-assessed row, and `v3/signals.ts` adds sent-mail history and known contacts.
+  batched, tool-less, schema-constrained) picks its own handling for Needs a
+  decision and ordinary Trash proposals without a relationship flag.
+  `v3/signals.ts` uses sent-mail history and known contacts for the flags.
   `src/lib/v3/review.ts` compares the voices (agreement, Look closer, decision
   bands). Nothing is applied without review; recipe matches are never sent.
 - **Recipes**: JSON metadata filters in `v3_recipes`, matched by the generic handler in

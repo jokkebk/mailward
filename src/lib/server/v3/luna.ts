@@ -4,8 +4,8 @@ import type { Representation, ReviewItem, SecondOpinion } from '$lib/types/v3';
 import { agreementOf } from '../../v3/review';
 
 // Luna's second look, after Jev's review is already on screen: an independent
-// handling choice (todo, read, archive, trash) for every Jev-assessed row, in
-// batched, tool-less calls with schema-constrained output. The review page sets
+// handling choice (todo, read, archive, trash) for undecided rows and ordinary
+// Trash proposals without a relationship flag. The review page sets
 // it beside Jev's: agreement can be accepted in bulk, disagreement asks for a
 // closer look. Recipe matches are not sent. Email text is untrusted data.
 
@@ -117,14 +117,17 @@ export async function askLuna(rows: { id: string; rep: Representation }[], guida
 // ── Run stage ───────────────────────────────────────────────────────────────
 
 /**
- * Ask Luna about every unreviewed Jev-assessed row of the run (recipe matches
- * are skipped), reusing choices already made for the same assessment, model and
- * prompt version. Returns calls made and how many confident choices differ from Jev.
+ * Ask Luna about undecided rows and firm Trash proposals with an empty signal
+ * snapshot. Filter before looking in the opinion cache so a new relationship
+ * flag can also suppress a previously cached opinion.
  */
 export async function secondOpinion(sqlite: Database, accountId: string, runId: string, config: LunaConfig, responder: Responder = openAIResponder(config.apiKey)): Promise<{ calls: number; conflicts: number; errors: string[] }> {
   const rows = sqlite.query(`SELECT a.id, a.representation, a.policy_id, a.lane, a.status, a.proposed_action, a.final_action, a.answers
     FROM v3_run_items i JOIN v3_assessments a ON a.id = i.assessment_id LEFT JOIN v3_reviews r ON r.assessment_id = a.id
-    WHERE i.run_id = ? AND a.account_id = ? AND r.id IS NULL AND COALESCE(a.assessment_source, 'jev') <> 'rule'`).all(runId, accountId) as { id: string; representation: string; policy_id: string; lane: string; status: string; proposed_action: string; final_action: string; answers: string | null }[];
+    LEFT JOIN v3_signals s ON s.run_id = i.run_id AND s.assessment_id = a.id
+    WHERE i.run_id = ? AND a.account_id = ? AND r.id IS NULL AND a.assessment_source = 'jev'
+      AND (a.lane = 'decision' OR (a.lane = 'cleanup' AND a.status = 'ready'
+        AND a.proposed_action = 'trash' AND json_array_length(s.signals) = 0))`).all(runId, accountId) as { id: string; representation: string; policy_id: string; lane: string; status: string; proposed_action: string; final_action: string; answers: string | null }[];
   const policy = sqlite.query('SELECT text FROM v3_policies WHERE id = ?').get(rows[0]?.policy_id ?? '') as { text: string } | null;
   const cached = sqlite.query('SELECT verdict, p, note FROM v3_second_opinions WHERE assessment_id = ? AND kind = ? AND model = ? AND prompt_version = ? ORDER BY created_at DESC LIMIT 1');
   const logCall = sqlite.query('INSERT INTO v3_call_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');

@@ -81,7 +81,7 @@ A typical thread uses about 5,000 tokens.
 
 Recipe matches cost nothing, and so do threads that were already assessed and haven't changed.
 
-Luna's second look adds one or a few OpenAI calls per check, billed at your
+Luna's second look can add OpenAI calls to a check, billed at your
 model's rate. Verdicts are reused for unchanged threads.
 
 ## Privacy
@@ -93,8 +93,9 @@ together with your guidance. Mailward has no login of its own, so run it only
 on localhost.
 
 If you set `OPENAI_API_KEY`, OpenAI becomes a second processor of your mail.
-After each check, Mailward sends every thread Jev assessed (not recipe matches)
-to your `OPENAI_MODEL` for a second opinion. Each thread
+After each check, Mailward sends Jev's **Needs a decision** rows and ordinary
+**Trash** proposals without a relationship flag to your `OPENAI_MODEL` for a
+second opinion. Each eligible thread
 is sent as headers and up to 1,500 characters of body text, together with your
 guidance. Your own sent mail is indexed locally by recipient only. The text you
 wrote in the last two weeks, with quoted replies removed, is also sent to the
@@ -106,8 +107,8 @@ model to list your commitments. Only the short paraphrases are stored.
 2. **Review.** A ring marks the proposal and a filled button marks your choice.
    A dashed ring marks a tentative suggestion on a row Jev couldn't decide.
    Section buttons accept all remaining proposals in that section.
-   With an OpenAI key, Luna gives its own choice 10–30 seconds after the review
-   appears, shown as a dot (a dot on the ring means both agree). Rows where they
+   With an OpenAI key, Luna can add its own choice to eligible rows after the
+   review appears. A dot on the ring means both agree. Rows where they
    disagree, or mail headed for Trash from someone you have written to, sort
    first under **Look closer**. **Trash N agreed** takes everything else;
    **Trash all** takes everything. Needs a decision is grouped by what Jev and

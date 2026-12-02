@@ -78,8 +78,9 @@ describe('second opinion stage', () => {
     sqlite.query("INSERT INTO runs (id,account_id,started_at,scope,status) VALUES (?,'me',1,'v3','completed')").run(runId);
     for (const [id, from, lane, action, status, source = 'jev'] of rows) {
       sqlite.query(`INSERT OR IGNORE INTO v3_assessments (id,account_id,thread_id,input_key,policy_id,rubric_version,model,representation,proposed_action,final_action,lane,reason,priority,status,assessment_source,created_at)
-        VALUES (?,'me',?,?,'p',3,'jev',?,?,?,?,'',0,?,?,1)`).run(id, `t-${id}`, id, JSON.stringify(rep(from, 'Body')), action, action, lane, status, source);
+        VALUES (?,'me',?,?,'p',3,'jev',?,?,?,?,'',0,?,?,1)`).run(id, `t-${id}`, id, JSON.stringify(rep(from, 'Body')), action, lane === 'show_me' ? 'trash' : action, lane, status, source);
       sqlite.query('INSERT INTO v3_run_items VALUES (?,?)').run(runId, id);
+      sqlite.query("INSERT INTO v3_signals VALUES (?,?,'[]',1)").run(runId, id);
     }
   }
   const config = { apiKey: 'k', model: 'gpt-6-luna', effort: undefined, threshold: .6 };
@@ -87,20 +88,31 @@ describe('second opinion stage', () => {
     ['a1', 'Board Chair <chair@board.test>', 'cleanup', 'trash', 'ready'],
     ['a2', 'Deals <deals@shop.test>', 'cleanup', 'trash', 'ready'],
     ['a3', 'Alex <alex@northwind.test>', 'cleanup', 'trash', 'ready', 'rule'],
-    ['a4', 'Sam <sam@team.test>', 'needs_action', 'label_todo', 'ready']
+    ['a4', 'Sam <sam@team.test>', 'needs_action', 'label_todo', 'ready'],
+    ['a5', 'Pat <pat@team.test>', 'decision', 'leave', 'unresolved'],
+    ['a6', 'Vendor <vendor@shop.test>', 'cleanup', 'trash', 'ready'],
+    ['a7', 'Reminder <reminder@shop.test>', 'show_me', 'leave', 'ready'],
+    ['a8', 'Records <records@shop.test>', 'cleanup', 'archive', 'ready'],
+    ['a9', 'News <news@shop.test>', 'worth_reading', 'label_todo', 'ready']
   ];
-  const answers = (r: any) => r.messages[0].from.includes('Chair') ? { suggestion: 'todo', confidence: .9 } : r.messages[0].from.includes('Sam') ? { suggestion: 'read', confidence: .8 } : { suggestion: 'trash', confidence: .95 };
+  const answers = (r: any) => r.messages[0].from.includes('Chair') ? { suggestion: 'todo', confidence: .9 } : { suggestion: 'trash', confidence: .95 };
+  function flagContact(sqlite: Database, runId: string, id: string) {
+    sqlite.query('UPDATE v3_signals SET signals = ? WHERE run_id = ? AND assessment_id = ?')
+      .run(JSON.stringify([{ kind: 'sent_to', count: 2, text: "You've written to them 2×" }]), runId, id);
+  }
 
-  test('asks once about every Jev row, never a recipe match, and records disagreement', async () => {
+  test('asks about decisions and unflagged ordinary Trash, and records disagreement', async () => {
     const sqlite = database();
     addRun(sqlite, 'r1', rows);
+    flagContact(sqlite, 'r1', 'a5');
+    flagContact(sqlite, 'r1', 'a6');
     const { responder, requests } = fakeResponder(answers);
     expect(await secondOpinion(sqlite, 'me', 'r1', config, responder)).toEqual({ calls: 1, conflicts: 1, errors: [] });
-    expect(emailsOf(requests[0]).map((x: any) => x.id).sort()).toEqual(['a1', 'a2', 'a4']);
+    expect(emailsOf(requests[0]).map((x: any) => x.id).sort()).toEqual(['a1', 'a2', 'a5']);
     expect(sqlite.query('SELECT assessment_id, kind, verdict, flagged, threshold FROM v3_second_opinions ORDER BY assessment_id').all()).toEqual([
       { assessment_id: 'a1', kind: 'handling', verdict: 'todo', flagged: 1, threshold: .6 },
       { assessment_id: 'a2', kind: 'handling', verdict: 'trash', flagged: 0, threshold: .6 },
-      { assessment_id: 'a4', kind: 'handling', verdict: 'read', flagged: 0, threshold: .6 }
+      { assessment_id: 'a5', kind: 'handling', verdict: 'trash', flagged: 0, threshold: .6 }
     ]);
     expect((sqlite.query("SELECT COUNT(*) AS n FROM v3_call_logs WHERE model = 'gpt-6-luna-2026-11'").get() as any).n).toBe(1);
 
@@ -109,12 +121,17 @@ describe('second opinion stage', () => {
     expect(await secondOpinion(sqlite, 'me', 'r2', config, responder)).toEqual({ calls: 0, conflicts: 1, errors: [] });
     expect(requests).toHaveLength(0);
 
+    addRun(sqlite, 'r3', rows.slice(0, 2));
+    flagContact(sqlite, 'r3', 'a1');
+    expect(await secondOpinion(sqlite, 'me', 'r3', config, responder)).toEqual({ calls: 0, conflicts: 0, errors: [] });
+    expect(sqlite.query("SELECT assessment_id FROM v3_second_opinions WHERE run_id = 'r3'").all()).toEqual([{ assessment_id: 'a2' }]);
+
     const review = sqlite.query(`INSERT INTO v3_reviews (id,account_id,assessment_id,run_id,actor,kind,disposition,execution_status,created_at) VALUES (?,'me',?,'r1','human',?,?,'applied',?)`);
     review.run('v1', 'a1', 'correct', 'label_todo', Date.now());
     review.run('v2', 'a2', 'approve', 'trash', Date.now());
     review.run('v4', 'a4', 'approve', 'label_todo', Date.now());
-    expect(secondOpinionStats(sqlite, 'me', 0)).toMatchObject({ compared: 3, jevMatchedPct: 66.7, lunaMatchedPct: 100,
-      agree: { n: 2, matched: 2 }, conflict: { n: 1, sidedJev: 0, sidedLuna: 1, neither: 0, matrix: { 'jev trash / luna label_todo → label_todo': 1 } } });
+    expect(secondOpinionStats(sqlite, 'me', 0)).toMatchObject({ compared: 2, jevMatchedPct: 50, lunaMatchedPct: 100,
+      agree: { n: 1, matched: 1 }, conflict: { n: 1, sidedJev: 0, sidedLuna: 1, neither: 0, matrix: { 'jev trash / luna label_todo → label_todo': 1 } } });
   });
 
   test('a failed call is recorded and leaves rows without an opinion', async () => {

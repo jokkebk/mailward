@@ -216,9 +216,8 @@ const BACKFILL_STAGE = 'v3_sent_backfill';
 const backfillDays = () => Math.max(1, Number(process.env.MAILWARD_SENT_BACKFILL_DAYS) || 730);
 
 /**
- * Work after the run is reviewable, side by side: the one-time sent-mail
- * backfill (then signals again), Luna's second look, and commitments from
- * recent sent mail.
+ * After the run is reviewable, refresh signals from the one-time backfill
+ * before using them to select Luna's rows. Commitments run independently.
  */
 async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGmailClient>>, accountId: string, runId: string) {
   const started = Date.now();
@@ -240,16 +239,17 @@ async function followUp(sqlite: Database, gmail: Awaited<ReturnType<typeof getGm
   const needsBackfill = !sqlite.query("SELECT 1 FROM run_steps WHERE account_id = ? AND stage = ? AND status = 'completed'").get(accountId, BACKFILL_STAGE);
   const luna = lunaConfig();
   try {
+    const backfill = needsBackfill ? stage(BACKFILL_STAGE, async () => {
+      const result = await syncSentMail(sqlite, gmail, accountId, { sinceMs: Date.now() - backfillDays() * 86_400_000, maxMessages: 5000 });
+      recordSignals(sqlite, accountId, runId);
+      return { total: result.added, errors: result.failed ? [`${result.failed} sent messages not indexed`] : [] };
+    }) : Promise.resolve();
     await Promise.all([
-      needsBackfill && stage(BACKFILL_STAGE, async () => {
-        const result = await syncSentMail(sqlite, gmail, accountId, { sinceMs: Date.now() - backfillDays() * 86_400_000, maxMessages: 5000 });
-        recordSignals(sqlite, accountId, runId);
-        return { total: result.added, errors: result.failed ? [`${result.failed} sent messages not indexed`] : [] };
-      }),
-      luna && stage('v3_second_opinion', async () => {
+      backfill,
+      luna && backfill.then(() => stage('v3_second_opinion', async () => {
         const result = await secondOpinion(sqlite, accountId, runId, luna);
         return { total: result.conflicts, errors: result.errors };
-      }),
+      })),
       luna && stage('v3_commitments', async () => {
         const result = await scanCommitments(sqlite, gmail, accountId, runId, luna);
         return { total: result.found, errors: result.errors };
