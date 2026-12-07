@@ -24,7 +24,9 @@ export function isReauthError(error: unknown): boolean {
 	} | null;
 
 	const oauthError = typeof data?.error === 'string' ? data?.error : undefined;
-	if (oauthError === 'invalid_grant' || oauthError === 'invalid_token') return true;
+	// unauthorized_client: the stored refresh token belongs to another OAuth
+	// client, as after moving Mailward to a new Google Cloud project.
+	if (oauthError === 'invalid_grant' || oauthError === 'invalid_token' || oauthError === 'unauthorized_client') return true;
 
 	const message =
 		data?.error_description ||
