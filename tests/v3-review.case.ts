@@ -57,38 +57,22 @@ beforeAll(() => {
 afterAll(() => { try { unlinkSync(dbPath); } catch {} rmSync(process.env.MAILWARD_EXPORT_DIR!, { recursive: true, force: true }); });
 
 describe('v3 reviewed set', () => {
-  test('expired Gmail authorization ends the run with a reconnect notice and allows another check', async () => {
+  test('expired Gmail authorization is refused before a run starts, so the page can reconnect at once', async () => {
     const previousKey = process.env.TYPESAFE_API_KEY;
     process.env.TYPESAFE_API_KEY = 'fixture-key';
     gmailFailure = Object.assign(new Error('Re-authentication required'), { code: 'reauth_required' });
-    const warning = spyOn(console, 'warn').mockImplementation(() => {});
-    const error = spyOn(console, 'error').mockImplementation(() => {});
     const previousMutations = mutations.length;
+    const runCount = () => (db().query("SELECT count(*) AS n FROM runs WHERE account_id = 'a'").get() as { n: number }).n;
+    const before = runCount();
     try {
-      const ids: string[] = [];
       for (let attempt = 0; attempt < 2; attempt++) {
-        const id = await startAssessment('a', 10);
-        ids.push(id);
-        let result = listRun('a', id);
-        for (let i = 0; i < 100 && result.run.status === 'running'; i++) {
-          await Bun.sleep(5);
-          result = listRun('a', id);
-        }
-        expect(result.run.status).toBe('reauth_required');
-        expect(result.run.ended_at).not.toBeNull();
-        expect(result.items).toHaveLength(0);
-        expect(result.calls).toHaveLength(0);
-        // A subsequent browser request arrives after the background job's
-        // completion handlers have released the account's active-run slot.
-        await Bun.sleep(0);
+        await expect(startAssessment('a', 10)).rejects.toMatchObject({ code: 'reauth_required' });
       }
-      expect(ids[0]).not.toBe(ids[1]);
+      expect(runCount()).toBe(before);
+      expect(listRun('a').run.id).toBe('r');
       expect(mutations).toHaveLength(previousMutations);
-      expect(warning).toHaveBeenCalledWith(expect.stringContaining('Reconnect Gmail at /auth'));
-      expect(error).not.toHaveBeenCalled();
     } finally {
       gmailFailure = null;
-      warning.mockRestore(); error.mockRestore();
       if (previousKey === undefined) delete process.env.TYPESAFE_API_KEY;
       else process.env.TYPESAFE_API_KEY = previousKey;
     }

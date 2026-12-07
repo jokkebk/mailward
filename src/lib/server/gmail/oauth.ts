@@ -15,12 +15,14 @@ export function getOAuth2Client() {
 	);
 }
 
-export function generateAuthUrl() {
+/** `loginHint` names the account being reconnected, so Google skips its account chooser. */
+export function generateAuthUrl(loginHint?: string | null) {
 	const oauth2Client = getOAuth2Client();
 	return oauth2Client.generateAuthUrl({
 		access_type: 'offline',
 		scope: SCOPES,
-		prompt: 'consent'
+		prompt: 'consent',
+		...(loginHint ? { login_hint: loginHint } : {})
 	});
 }
 

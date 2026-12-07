@@ -46,13 +46,15 @@ export interface AssessmentRow {
 export function listRun(accountId: string, runId?: string) {
   const sqlite = openV3Database();
   try {
-    const account = sqlite.query('SELECT id FROM tokens WHERE id = ?').get(accountId);
+    const account = sqlite.query('SELECT id, refresh_token FROM tokens WHERE id = ?').get(accountId) as { id: string; refresh_token: string } | null;
     if (!account) throw new ReviewError('Account not connected', 404);
+    // Fixture and demo databases carry placeholder tokens; the page never checks Gmail on its own for them.
+    const live = account.refresh_token !== 'fixture';
     const policy = getPolicy(sqlite, accountId);
     const run = (runId
       ? sqlite.query("SELECT * FROM runs WHERE id = ? AND account_id = ? AND scope = 'v3'").get(runId, accountId)
       : sqlite.query("SELECT * FROM runs WHERE account_id = ? AND scope = 'v3' ORDER BY started_at DESC LIMIT 1").get(accountId)) as any;
-    if (!run) return { run: null, policy, setupNeeded: !policy, items: [], calls: [], steps: [] };
+    if (!run) return { run: null, policy, setupNeeded: !policy, live, items: [], calls: [], steps: [] };
     const items = sqlite.query(`SELECT a.*, r.kind AS review_kind, r.disposition AS review_disposition, r.action_id AS review_action_id,
       r.execution_status, r.error AS review_error, r.final_disposition AS review_final_disposition, r.chip AS review_chip,
       x.status AS action_status, sg.signals AS signals_json,
@@ -70,7 +72,7 @@ export function listRun(accountId: string, runId?: string) {
     // Rule rows show the title of the recipe version that matched, even after edits.
     const recipes = new Map((sqlite.query('SELECT key, version, spec FROM v3_recipes WHERE account_id = ?').all(accountId) as { key: string; version: number; spec: string }[])
       .map((r) => { const spec = parse<{ title: string; description?: string }>(r.spec); return [`${r.key}@${r.version}`, { title: spec.title, description: spec.description ?? null }]; }));
-    return { run, policy: assessedPolicy ?? policy, setupNeeded: !policy, replay, calls, steps,
+    return { run, policy: assessedPolicy ?? policy, setupNeeded: !policy, live, replay, calls, steps,
       items: items.map(({ signals_json, so_kind, so_verdict, so_p, so_note, so_threshold, so_model, ...a }) => ({ ...a,
         signals: signals_json ? parse(signals_json) : [], second_opinion: opinionOf({ so_kind, so_verdict, so_p, so_note, so_threshold, so_model }), representation: parse<Representation>(a.representation), answers: a.answers ? parse<Assessment>(a.answers) : null,
         ...(a.assessment_source === 'rule' ? { rule_title: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.title ?? null, rule_description: recipes.get(`${a.deterministic_rule}@${a.deterministic_version}`)?.description ?? null } : {}) })) };
@@ -106,6 +108,9 @@ export async function startAssessment(accountId: string, limit = 250): Promise<s
   if (!key || key.includes('your_') || key.includes('_here')) throw new ReviewError('Set TYPESAFE_API_KEY to assess with Jev', 400);
   const active = activeRuns.get(accountId);
   if (active) return active.id;
+  // Refreshes an expired access token now, so a revoked grant surfaces as a
+  // reauth error to the caller instead of as a run that ends in a notice.
+  await getGmailClient(accountId);
   const sqlite = openV3Database();
   const account = sqlite.query('SELECT id FROM tokens WHERE id = ?').get(accountId);
   if (!account) { sqlite.close(); throw new Error('Account not connected'); }
