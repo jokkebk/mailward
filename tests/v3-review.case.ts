@@ -151,10 +151,13 @@ describe('v3 reviewed set', () => {
     await expect(submitReviewedSet('a','r',[{ assessmentId:'a1', kind:'approve', disposition:'archive' }])).rejects.toBeInstanceOf(ReviewError);
   });
   test('skip is a review outcome without a fake action', async () => {
-    const results = await submitReviewedSet('a','r',[{ assessmentId:'a2', kind:'skip', disposition:'leave' }]);
+    await expect(submitReviewedSet('a','r',[{ assessmentId:'a2', kind:'skip', disposition:'leave', via:'telepathy' as any }])).rejects.toBeInstanceOf(ReviewError);
+    const results = await submitReviewedSet('a','r',[{ assessmentId:'a2', kind:'skip', disposition:'leave', via:'key' }]);
     expect(results[0].status).toBe('no_action');
     const sqlite = db();
-    expect((sqlite.query("SELECT action_id FROM v3_reviews WHERE assessment_id = 'a2'").get() as any).action_id).toBeNull();
+    const review = sqlite.query("SELECT action_id, via FROM v3_reviews WHERE assessment_id = 'a2'").get() as any;
+    expect(review.action_id).toBeNull();
+    expect(review.via).toBe('key');
     sqlite.close();
   });
   test('show-before-clearing approves its final handling only once seen', async () => {

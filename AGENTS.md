@@ -60,6 +60,11 @@ user guide; [DESIGN.md](DESIGN.md) describes the architecture and
   preserves Gmail message read state; TODO stays unread. `prior_state` is the undo payload.
 - **Reauth**: `gmail/errors.ts` maps invalid_grant to reauth_required; token
   handling and OAuth remain in `gmail/`.
+- **Usage telemetry**: the review page posts batches to `/api/v3/events`
+  (`v3/telemetry.ts`, table `v3_ui_events`) and each decision carries `via`, the
+  control that made it. Ids, section keys, counts and timings only; never mail
+  content. `v3-report` prints the summary under "How the review page was used";
+  read it before proposing UI changes. Fixture accounts are not recorded.
 - **Database**: `DATABASE_PATH` defaults to `./data/emails.db` (SQLite). Schema:
   `src/lib/server/db/schema.ts`, snake_case columns. Active tables are tokens,
   threads, runs, run_steps, actions, v3_policies, v3_recipes, v3_assessments,

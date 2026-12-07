@@ -131,6 +131,12 @@ refreshes an expired access token before recording a run, so a revoked grant
 returns `reauth_required` at once and the page goes straight to Google with a
 `login_hint`; automatic redirects back off for three minutes.
 
+The page records its own use for later improvement (`v3/telemetry.ts`): one
+`decide` event per row choice with its control (`via`), one `bulk` event per
+bulk action, plus open, check, sign-in, row-open, panel, jump, group, undo and
+apply events, and key counts per visit. Details hold ids, section keys, choices,
+counts and timings, are capped at 2 KB, and never include mail content.
+
 Draft choices persist locally across reloads. **Apply** submits the reviewed set.
 The service validates account/run membership, duplicate decisions, prior reviews,
 current unread message IDs, and show-before-clearing acknowledgement before

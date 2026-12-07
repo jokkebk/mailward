@@ -94,6 +94,12 @@ sends TypeSafe the headers, clipped body text, links and calendar details,
 together with your guidance. Mailward has no login of its own, so run it only
 on localhost.
 
+The review page records how it is used in the same file (`v3_ui_events`, and
+the control behind each decision on `v3_reviews.via`): which buttons, bulk
+actions and keys you use, row opens, checks and sign-in redirects, with timings.
+These records hold ids, section names and counts, never subjects, senders or
+text, and they never leave your machine. `bun run v3-report` summarizes them.
+
 If you set `OPENAI_API_KEY`, OpenAI becomes a second processor of your mail.
 After each check, Mailward sends Jev's **Needs a decision** rows and ordinary
 **Trash** proposals without a relationship flag to your `OPENAI_MODEL` for a

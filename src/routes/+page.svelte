@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
   import V3Row from '$lib/components/V3Row.svelte';
   import Icon from '$lib/components/v3/Icon.svelte';
-  import type { ReviewDecision, ReviewItem } from '$lib/types/v3';
+  import type { DecisionVia, ReviewDecision, ReviewItem } from '$lib/types/v3';
   import {
-    ACTION_LABEL, APPLIED_LABEL, agreedLabel, buildSections, bulkChoiceOf, bulkLabel, choiceOf, decide, needsSeen, parseSender, suggestionOf,
+    ACTION_LABEL, APPLIED_LABEL, agreedLabel, buildSections, bulkChoiceOf, bulkLabel, choiceOf, decide, lunaChoice, needsSeen, parseSender, sectionOf, suggestionOf,
     type Choice, type SectionKey, type Subgroup
   } from '$lib/v3/review';
   import { authErrorText, autoCheckDue, mayRedirectForAuth } from '$lib/v3/startup';
@@ -33,6 +33,27 @@
   let showKeys = $state(false);
   /** Gmail refused the stored sign-in and an automatic redirect was not possible. */
   let signedOut = $state(false);
+
+  // Usage telemetry, local only (v3_ui_events): which controls are used, never
+  // mail content. Fixture accounts are not recorded.
+  const session = crypto.randomUUID();
+  const openedAt = Date.now();
+  let queue: { event: string; at: number; runId: string | null; detail?: Record<string, unknown> }[] = [];
+  let keyCounts: Record<string, number> = {};
+  function track(event: string, detail?: Record<string, unknown>) {
+    if (!accountId || !data.live) return;
+    queue.push({ event, at: Date.now(), runId: data.run?.id ?? null, detail });
+  }
+  function flush(beacon = false) {
+    if (!queue.length || !accountId) return;
+    const url = `/api/v3/events?accountId=${encodeURIComponent(accountId)}`, body = JSON.stringify({ session, events: queue });
+    queue = [];
+    if (beacon) navigator.sendBeacon(url, body); else void fetch(url, { method: 'POST', body, keepalive: true }).catch(() => {});
+  }
+  function onVisibility() {
+    if (document.visibilityState === 'hidden') { track('pause', { keys: keyCounts, pending: pending.length, ms: Date.now() - openedAt }); keyCounts = {}; flush(true); }
+    else track('resume');
+  }
 
   const model = $derived(buildSections(data.items));
   const live = $derived(model.sections.flatMap((s) => s.rows));
@@ -78,11 +99,15 @@
       loaded = true;
       // Opening Mailward is the request for fresh mail: check without a click,
       // and go straight to Google if Gmail wants a new sign-in.
+      const auto = !authError && !!accountId && !!data.live && autoCheckDue(data.run);
+      track('open', { auto, lastRunMin: data.run ? Math.round((Date.now() - data.run.started_at) / 60_000) : null, lastStatus: data.run?.status ?? null, restored: pending.length, returnedFromGoogle: !!returned, authError });
       if (authError) { signedOut = true; notice = { text: authErrorText(authError), tone: 'error' }; }
-      else if (accountId && data.live && autoCheckDue(data.run)) void start({ auto: true });
+      else if (auto) void start({ auto: true });
     })();
     const timer = setInterval(() => { if (accountId && (running || followingUp)) void refresh(); }, 2000);
-    return () => clearInterval(timer);
+    const flusher = setInterval(() => flush(), 15_000);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { clearInterval(timer); clearInterval(flusher); document.removeEventListener('visibilitychange', onVisibility); flush(true); };
   });
 
   async function refresh() {
@@ -112,6 +137,7 @@
 
   function switchAccount(next: string) {
     if (pending.length && !confirm(`Discard ${pending.length} unapplied decision${pending.length === 1 ? '' : 's'}?`)) return;
+    track('account_switch'); flush();
     accountId = next; localStorage.setItem('mailward-account', next);
     drafts = {}; open = {}; focusedId = null; data = EMPTY; loaded = false;
     void refresh().then(() => (loaded = true));
@@ -121,10 +147,11 @@
   async function start({ auto = false } = {}) {
     if (!auto && pending.length && !confirm(`You have ${pending.length} unapplied decision${pending.length === 1 ? '' : 's'}. Check for new mail anyway? Decisions on threads that change will be dropped.`)) return;
     busy = true; notice = null;
+    track('check', { auto, pending: pending.length });
     try {
       const response = await fetch(`/api/v3/run?accountId=${encodeURIComponent(accountId)}`, { method: 'POST' });
       const result = await response.json();
-      if (result.code === 'reauth_required') return reconnect(auto);
+      if (result.code === 'reauth_required') return reconnect(auto, 'check');
       if (!response.ok) throw new Error(result.error || 'The check could not start.');
       signedOut = false; sessionStorage.removeItem(REAUTH_KEY);
       await refresh();
@@ -139,17 +166,23 @@
    * testing). Go to Google at once; unapplied decisions are kept in local
    * storage and the check runs again on return. Automatic redirects back off.
    */
-  function reconnect(auto: boolean) {
+  function reconnect(auto: boolean, from: 'check' | 'apply' | 'undo') {
     const last = Number(sessionStorage.getItem(REAUTH_KEY)) || null;
-    if (auto && !mayRedirectForAuth(last)) { signedOut = true; return; }
+    if (auto && !mayRedirectForAuth(last)) { signedOut = true; track('reauth_banner', { from }); return; }
+    track('reauth_redirect', { auto, from }); flush(true);
     sessionStorage.setItem(REAUTH_KEY, String(Date.now()));
     notice = { text: 'Gmail wants you to sign in again. Opening Google…', tone: 'info' };
     location.href = authUrl();
   }
 
-  function choose(item: ReviewItem, choice: Choice | null) {
+  /** `log` is off for bulk actions, which record one event for the whole batch. */
+  function choose(item: ReviewItem, choice: Choice | null, via: DecisionVia, log = true) {
+    if (log) {
+      const s = suggestionOf(item);
+      track('decide', { id: item.id, section: sectionOf(item), choice, via, suggested: s?.choice ?? null, firm: s?.firm ?? null, luna: lunaChoice(item), changed: !!drafts[item.id] });
+    }
     if (!choice) { const { [item.id]: _, ...rest } = drafts; drafts = rest; return; }
-    const next = decide(item, choice, drafts[item.id]);
+    const next = { ...decide(item, choice, drafts[item.id]), via };
     // Choosing on a visible row is the reviewer's acknowledgement that they saw it.
     drafts = { ...drafts, [item.id]: needsSeen(item, next) ? { ...next, acknowledged: true } : next };
   }
@@ -157,19 +190,22 @@
     const current = drafts[item.id];
     if (!current) return;
     const next = { ...current, ...change };
+    track('feedback', { id: item.id, section: sectionOf(item), chip: change.chip, note: change.note !== undefined ? !!change.note : undefined, after: change.finalDisposition });
     drafts = { ...drafts, [item.id]: needsSeen(item, next) ? { ...next, acknowledged: true } : next };
   }
   /** "All" marks every firm proposal; "agreed" leaves rows that need a closer look to the reviewer. */
-  function acceptAll(rows: ReviewItem[], agreedOnly = false) {
+  function acceptAll(rows: ReviewItem[], agreedOnly: boolean, via: DecisionVia, where: string | null = null) {
+    let n = 0;
     for (const row of rows) {
       const c = drafts[row.id] ? null : bulkChoiceOf(row, agreedOnly);
-      if (c) choose(row, c);
+      if (c) { choose(row, c, via, false); n++; }
     }
+    track('bulk', { via, where, n });
   }
 
   /** One step for the settled majority; focus lands on what is left to decide. */
   function acceptAgreed() {
-    acceptAll(agreedRows, true);
+    acceptAll(agreedRows, true, 'all_agreed');
     nextUndecided();
   }
   function nextUndecided() {
@@ -177,7 +213,8 @@
     focusRow([...order.slice(i + 1), ...order.slice(0, i + 1)].find((id) => !drafts[id]));
   }
 
-  function clearAll(rows: ReviewItem[]) {
+  function clearAll(rows: ReviewItem[], where: string) {
+    track('bulk_clear', { where, n: rows.filter((r) => drafts[r.id]).length });
     const ids = new Set(rows.map((r) => r.id));
     drafts = Object.fromEntries(Object.entries(drafts).filter(([id]) => !ids.has(id)));
   }
@@ -185,7 +222,7 @@
   const decidedCount = (rows: ReviewItem[]) => rows.filter((r) => drafts[r.id]).length;
 
   function groupCollapsed(section: SectionKey, g: Subgroup) { return collapsed[`${section}:${g.key}`] ?? g.rule; }
-  function toggleGroup(section: SectionKey, g: Subgroup) { collapsed = { ...collapsed, [`${section}:${g.key}`]: !groupCollapsed(section, g) }; }
+  function toggleGroup(section: SectionKey, g: Subgroup) { track('group_toggle', { section, group: g.key, open: groupCollapsed(section, g) }); collapsed = { ...collapsed, [`${section}:${g.key}`]: !groupCollapsed(section, g) }; }
   function senders(rows: ReviewItem[]) {
     const names = [...new Set(rows.map((r) => parseSender(r.representation.messages[0]?.from ?? '').name))];
     return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
@@ -195,12 +232,15 @@
     if (!canApply || !data.run) return;
     busy = true; notice = null;
     try {
+      track('apply', { n: pending.length, msSinceOpen: Date.now() - openedAt, msSinceRunEnd: data.run.ended_at ? Date.now() - data.run.ended_at : null,
+        by: Object.fromEntries(TALLY_ORDER.map((c) => [c, pending.filter((d) => choiceOf(d) === c).length])) });
+      flush();
       const response = await fetch(`/api/v3/review?accountId=${encodeURIComponent(accountId)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ runId: data.run.id, decisions: pending })
       });
       const result = await response.json();
-      if (result.code === 'reauth_required') return reconnect(false);
+      if (result.code === 'reauth_required') return reconnect(false, 'apply');
       if (!response.ok) throw new Error(result.error || 'Gmail was not changed: the review could not be applied.');
       const outcomes = result.results as { assessmentId: string; status: string }[];
       const byId = new Map(pending.map((d) => [d.assessmentId, d]));
@@ -228,10 +268,11 @@
   }
   async function undo(body: { actionId: string } | { runId: string }) {
     busy = true; notice = null;
+    track('undo', { scope: 'runId' in body ? 'run' : 'action' });
     try {
       const response = await fetch(`/api/v3/undo?accountId=${encodeURIComponent(accountId)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const result = await response.json();
-      if (result.code === 'reauth_required') return reconnect(false);
+      if (result.code === 'reauth_required') return reconnect(false, 'undo');
       if ('actionId' in body && (!response.ok || result.status !== 'applied')) throw new Error(result.error || 'Undo failed.');
       if (!response.ok) throw new Error(result.error || 'Undo failed.');
       if ('runId' in body) notice = { text: `Undid ${result.undone} change${result.undone === 1 ? '' : 's'}${result.failed ? `; ${result.failed} could not be undone` : ''}.`, tone: result.failed ? 'error' : 'success' };
@@ -255,7 +296,8 @@
     const target = e.target as HTMLElement;
     if (e.metaKey || e.ctrlKey || e.altKey || target.closest('input, textarea, select, [contenteditable]')) return;
     if (!data.run || busy) return;
-    if (e.key === '?') { showKeys = !showKeys; e.preventDefault(); return; }
+    if (['?', 'j', 'k', 'a', 'n', 'u', 'o', 'y', 'Enter', 'Escape', ...Object.keys(KEY_CHOICE)].includes(e.key)) keyCounts[e.key] = (keyCounts[e.key] ?? 0) + 1;
+    if (e.key === '?') { if (!showKeys) track('shortcuts'); showKeys = !showKeys; e.preventDefault(); return; }
     if (e.key === 'Escape') { if (focusedId && open[focusedId]) open = { ...open, [focusedId]: false }; else showKeys = false; return; }
     if (e.key === 'j' || e.key === 'k') { move(e.key === 'j' ? 1 : -1); e.preventDefault(); return; }
     if (e.key === 'a' && agreedRows.length) { acceptAgreed(); e.preventDefault(); return; }
@@ -263,14 +305,19 @@
     const item = focusedId ? liveById.get(focusedId) : undefined;
     if (!item) return;
     const onButton = target.closest('button, a');
-    if (e.key in KEY_CHOICE) { choose(item, KEY_CHOICE[e.key]); move(1); }
-    else if (e.key === 'y') { const s = suggestionOf(item); if (!s) return; choose(item, s.choice); move(1); }
-    else if (e.key === 'u') choose(item, null);
-    else if (e.key === 'o' || (e.key === 'Enter' && !onButton)) open = { ...open, [item.id]: !open[item.id] };
+    if (e.key in KEY_CHOICE) { choose(item, KEY_CHOICE[e.key], 'key'); move(1); }
+    else if (e.key === 'y') { const s = suggestionOf(item); if (!s) return; choose(item, s.choice, 'suggestion_key'); move(1); }
+    else if (e.key === 'u') choose(item, null, 'key');
+    else if (e.key === 'o' || (e.key === 'Enter' && !onButton)) toggleRow(item, 'key');
     else return;
     e.preventDefault();
   }
+  function toggleRow(item: ReviewItem, via: 'click' | 'key') {
+    if (!open[item.id]) track('row_open', { id: item.id, section: sectionOf(item), via });
+    open = { ...open, [item.id]: !open[item.id] };
+  }
   function jump(key: string) {
+    track('jump', { section: key });
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     document.getElementById(`sec-${key}`)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
   }
@@ -308,7 +355,7 @@
       </span>
     {/if}
     <span class="spacer"></span>
-    {#if accountId}<a class="quiet" href="/settings" title={data.policy ? `Guidance v${data.policy.version_no}, recipes and history` : 'Set up guidance and recipes'}><Icon name="gear" size={13} /> Settings</a>{/if}
+    {#if accountId}<a class="quiet" href="/settings" onclick={() => { track('settings'); flush(true); }} title={data.policy ? `Guidance v${data.policy.version_no}, recipes and history` : 'Set up guidance and recipes'}><Icon name="gear" size={13} /> Settings</a>{/if}
     {#if data.run}<button class="btn" disabled={!accountId || busy || running || followingUp} title={followingUp ? 'Available once the second look finishes' : undefined} onclick={() => start()}><Icon name="refresh" size={13} /> Check for new mail</button>{/if}
   </header>
 
@@ -367,7 +414,7 @@
             <span class="zhint">{z.hint}</span>
             <span class="spacer"></span>
             {#if zdone}<span class="progress">{zdone === z.rows.length ? 'All decided' : `${zdone} of ${z.rows.length} decided`}</span>{/if}
-            {#if zagreed.length}<button class="btn zaccept" title="Mark every row here whose proposal is settled and that nothing asks a closer look at" onclick={() => acceptAll(zagreed, true)}><Icon name="check" size={13} /> Accept {zagreed.length} agreed</button>{/if}
+            {#if zagreed.length}<button class="btn zaccept" title="Mark every row here whose proposal is settled and that nothing asks a closer look at" onclick={() => acceptAll(zagreed, true, 'zone_agreed', z.key)}><Icon name="check" size={13} /> Accept {zagreed.length} agreed</button>{/if}
           </header>
           {#each z.sections as s (s.def.key)}
             {#if s.rows.length}
@@ -382,12 +429,12 @@
                   <span class="spacer"></span>
                   {#if done}<span class="progress">{done === s.rows.length ? '✓ All decided' : `${done} of ${s.rows.length} decided`}</span>{/if}
                   {#if agreed.length && (agreed.length < firm.length || !s.def.bulk)}
-                    <button class="bulk {s.def.bulk ?? 'agreed'}" title="Every row where Jev and Luna agree and nothing asks for a closer look" onclick={() => acceptAll(s.rows, true)}>{agreedLabel(s.def.bulk, agreed.length)}</button>
+                    <button class="bulk {s.def.bulk ?? 'agreed'}" title="Every row where Jev and Luna agree and nothing asks for a closer look" onclick={() => acceptAll(s.rows, true, 'section_agreed', s.def.key)}>{agreedLabel(s.def.bulk, agreed.length)}</button>
                   {/if}
                   {#if s.def.bulk && firm.length}
-                    <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows)}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length)}</button>
+                    <button class="bulk {s.def.bulk}" onclick={() => acceptAll(s.rows, false, 'section_all', s.def.key)}>{bulkLabel(s.def.bulk, firm.length, firm.length === s.rows.length)}</button>
                   {:else if done && !agreed.length}
-                    <button class="quiet" onclick={() => clearAll(s.rows)}>Clear</button>
+                    <button class="quiet" onclick={() => clearAll(s.rows, s.def.key)}>Clear</button>
                   {/if}
                 </header>
                 {#if s.groups}
@@ -405,13 +452,13 @@
                       </button>
                       {#if gdone}<span class="progress">{gdone === g.rows.length ? 'All decided' : `${gdone} of ${g.rows.length}`}</span>{/if}
                       {#if g.bulk && gfirm.length && s.groups.length > 1}
-                        <button class="minibulk {g.bulk}" onclick={() => acceptAll(g.rows)}>{ACTION_LABEL[g.bulk]} {gfirm.length}</button>
+                        <button class="minibulk {g.bulk}" onclick={() => acceptAll(g.rows, false, 'group', `${s.def.key}:${g.key}`)}>{ACTION_LABEL[g.bulk]} {gfirm.length}</button>
                       {/if}
                     </div>
                     {#if !shut}
                       {#each g.rows as item (item.id)}
                         <V3Row {item} section={s.def.key} {accountId} roomy={z.key === 'attend'} draft={drafts[item.id]} focused={focusedId === item.id} expanded={!!open[item.id]}
-                          onToggle={() => (open = { ...open, [item.id]: !open[item.id] })} onChoose={(c) => choose(item, c)} onPatch={(p) => patch(item, p)}
+                          onToggle={() => toggleRow(item, 'click')} onChoose={(c) => choose(item, c, 'button')} onPatch={(p) => patch(item, p)} onTrack={track}
                           onUndo={(actionId) => undo({ actionId })} onFocus={() => (focusedId = item.id)} />
                       {/each}
                     {/if}
@@ -419,7 +466,7 @@
                 {:else}
                   {#each s.rows as item (item.id)}
                     <V3Row {item} section={s.def.key} {accountId} roomy={z.key === 'attend'} draft={drafts[item.id]} focused={focusedId === item.id} expanded={!!open[item.id]}
-                      onToggle={() => (open = { ...open, [item.id]: !open[item.id] })} onChoose={(c) => choose(item, c)} onPatch={(p) => patch(item, p)}
+                      onToggle={() => toggleRow(item, 'click')} onChoose={(c) => choose(item, c, 'button')} onPatch={(p) => patch(item, p)} onTrack={track}
                       onUndo={(actionId) => undo({ actionId })} onFocus={() => (focusedId = item.id)} />
                   {/each}
                 {/if}
@@ -471,7 +518,7 @@
       </div>
       <span class="spacer"></span>
       <div class="keys-wrap">
-        <button class="quiet" aria-expanded={showKeys} onclick={() => (showKeys = !showKeys)}>Shortcuts</button>
+        <button class="quiet" aria-expanded={showKeys} onclick={() => { if (!showKeys) track('shortcuts'); showKeys = !showKeys; }}>Shortcuts</button>
         {#if showKeys}
           <div class="keys" role="dialog" aria-label="Keyboard shortcuts">
             <p><kbd>j</kbd><kbd>k</kbd> next / previous</p>

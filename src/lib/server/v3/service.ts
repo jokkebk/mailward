@@ -18,7 +18,7 @@ import { authHeadersOf, recordSignals } from './signals';
 import { lunaConfig, opinionOf, secondOpinion } from './luna';
 import { writeReviewExport } from './export';
 import { scanCommitments } from './commitments';
-import type { Assessment, Representation, ReviewDecision } from '$lib/types/v3';
+import { DECISION_VIA, type Assessment, type Representation, type ReviewDecision } from '$lib/types/v3';
 
 export function openV3Database(path = process.env.DATABASE_PATH || './data/emails.db'): Database {
   mkdirSync(dirname(path), { recursive: true });
@@ -291,6 +291,7 @@ export async function submitReviewedSet(accountId: string, runId: string, decisi
     const rows = decisions.map((d) => {
       if (!valid.has(d.disposition) || !kinds.has(d.kind) || (d.finalDisposition && !valid.has(d.finalDisposition))) throw new ReviewError('Invalid decision');
       if ((d.chip && !chips.has(d.chip)) || (d.note !== undefined && typeof d.note !== 'string') || (d.acknowledged !== undefined && typeof d.acknowledged !== 'boolean')) throw new ReviewError('Invalid feedback');
+      if (d.via !== undefined && !(DECISION_VIA as readonly string[]).includes(d.via)) throw new ReviewError('Invalid decision source');
       if (d.kind === 'done' && !d.finalDisposition) throw new ReviewError('Done requires final handling');
       const row = sqlite.query(`SELECT a.* FROM v3_assessments a JOIN v3_run_items i ON i.assessment_id = a.id WHERE i.run_id = ? AND a.id = ? AND a.account_id = ?`).get(runId, d.assessmentId, accountId) as any;
       if (!row) throw new ReviewError('Assessment not in run', 404);
@@ -324,8 +325,8 @@ export async function submitReviewedSet(accountId: string, runId: string, decisi
     for (const { d, row } of fresh) {
       const target = d.kind === 'done' ? d.finalDisposition! : d.disposition;
       const reviewId = crypto.randomUUID();
-      sqlite.query(`INSERT INTO v3_reviews (id,account_id,assessment_id,run_id,actor,kind,disposition,final_disposition,acknowledged,chip,note,execution_status,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(reviewId, accountId, d.assessmentId, runId, actor, d.kind, d.disposition, d.finalDisposition ?? null, d.acknowledged ? 1 : 0, d.chip ?? null, d.note?.slice(0, 4000) ?? null, target === 'leave' ? 'no_action' : 'pending', Date.now());
+      sqlite.query(`INSERT INTO v3_reviews (id,account_id,assessment_id,run_id,actor,kind,disposition,final_disposition,acknowledged,chip,note,via,execution_status,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(reviewId, accountId, d.assessmentId, runId, actor, d.kind, d.disposition, d.finalDisposition ?? null, d.acknowledged ? 1 : 0, d.chip ?? null, d.note?.slice(0, 4000) ?? null, d.via ?? null, target === 'leave' ? 'no_action' : 'pending', Date.now());
       if (target === 'leave') { out.push({ assessmentId: d.assessmentId, status: 'no_action' }); continue; }
       let applied;
       try {

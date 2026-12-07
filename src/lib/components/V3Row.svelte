@@ -7,7 +7,7 @@
     reasonSentence, rowTags, ruleIcon, snippet, suggestionOf, tier, type Choice, type SectionKey
   } from '$lib/v3/review';
 
-  let { item, section, accountId, draft, focused = false, expanded = false, roomy = false, onToggle, onChoose, onPatch, onUndo, onFocus }: {
+  let { item, section, accountId, draft, focused = false, expanded = false, roomy = false, onToggle, onChoose, onPatch, onUndo, onFocus, onTrack }: {
     item: ReviewItem;
     /** Mail that needs reading: subject over a two-line preview instead of one dense line. */
     roomy?: boolean;
@@ -22,6 +22,8 @@
     onPatch: (patch: Partial<ReviewDecision>) => void;
     onUndo: (actionId: string) => void;
     onFocus: () => void;
+    /** Usage telemetry: ids and section only, never content. */
+    onTrack?: (event: string, detail: Record<string, unknown>) => void;
   } = $props();
 
   type FullMessage = { id: string; from: string; date: string; html: string | null; text: string | null };
@@ -76,6 +78,7 @@
   function toggleOpen() { onToggle(); onFocus(); }
   async function show(next: typeof panel) {
     panel = panel === next ? 'none' : next;
+    if (panel !== 'none') onTrack?.('panel', { id: item.id, section, which: panel });
     if (panel !== 'full' || fullContent) return;
     try {
       const res = await fetch(`/api/v3/thread/${encodeURIComponent(item.thread_id)}/content?accountId=${encodeURIComponent(accountId)}`);
@@ -142,7 +145,7 @@
         {#if first?.to}<span>to {first.to}</span>{/if}
         {#if first?.cc}<span>cc {first.cc}</span>{/if}
         <span>{new Date(time).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-        <a href={gmailUrl} target="_blank" rel="noreferrer noopener">Open in Gmail <Icon name="external" size={11} /></a>
+        <a href={gmailUrl} target="_blank" rel="noreferrer noopener" onclick={() => onTrack?.('open_gmail', { id: item.id, section })}>Open in Gmail <Icon name="external" size={11} /></a>
       </p>
 
       {#if isRule}

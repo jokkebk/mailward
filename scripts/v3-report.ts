@@ -1,6 +1,7 @@
 /** Read-only weekly packet; exact evidence on demand. Never calls Gmail or Jev. */
 import { Database } from 'bun:sqlite';
 import { weeklyPacket, learningCase } from '../src/lib/server/v3/learning';
+import { uiUsage } from '../src/lib/server/v3/telemetry';
 
 const args = process.argv.slice(2);
 const account = args.shift();
@@ -22,7 +23,7 @@ try {
   } else if (caseId) console.log(JSON.stringify(learningCase(db,account,caseId), null, 2));
   else {
     const packet = weeklyPacket(db,account,Date.now() - days * 86400000,limit);
-    if (json) console.log(JSON.stringify(packet,null,2));
+    if (json) console.log(JSON.stringify({ ...packet, ui: uiUsage(db, account, Date.now() - days * 86400000) },null,2));
     else {
       console.log(`# Mailward v3 weekly review — ${account}\nSince ${packet.since}\n`);
       console.log('## Current policy\n');
@@ -42,6 +43,7 @@ try {
       console.log(`- Agreed ${so.agree.n}: you went with it ${so.agree.matched} times (${so.agreedMatchedPct ?? 'n/a'}%)`);
       console.log(`- Disagreed ${so.conflict.n}: sided with Jev ${so.conflict.sidedJev}, Luna ${so.conflict.sidedLuna}, neither ${so.conflict.neither} ${JSON.stringify(so.conflict.matrix)}`);
       console.log('\n## Usage\n', JSON.stringify(packet.usage,null,2));
+      console.log('\n## How the review page was used\n', JSON.stringify(uiUsage(db, account, Date.now() - days * 86400000), null, 2));
       console.log(`\n${packet.interpretation}`);
     }
   }

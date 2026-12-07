@@ -385,6 +385,8 @@ export const v3Reviews = sqliteTable('v3_reviews', {
   actionId: text('action_id').references(() => actions.id),
   executionStatus: text('execution_status').notNull(),
   error: text('error'),
+  /** The control that made the decision: a row button, a shortcut or a bulk action. */
+  via: text('via'),
   createdAt: integer('created_at').notNull()
 }, (t) => ({ runIdx: index('idx_v3_reviews_run').on(t.runId) }));
 
@@ -465,3 +467,14 @@ export const v3Commitments = sqliteTable('v3_commitments', {
   promptVersion: integer('prompt_version').notNull(),
   createdAt: integer('created_at').notNull()
 }, (t) => ({ sentIdx: index('idx_v3_commitments_account_sent').on(t.accountId, t.sentAt) }));
+
+/** Review-page usage events; ids, keys, counts and timings only, never mail content. */
+export const v3UiEvents = sqliteTable('v3_ui_events', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => tokens.id),
+  session: text('session').notNull(),
+  runId: text('run_id'),
+  event: text('event').notNull(),
+  detail: text('detail'),
+  at: integer('at').notNull()
+}, (t) => ({ accountAtIdx: index('idx_v3_ui_events_account_at').on(t.accountId, t.at) }));

@@ -117,8 +117,13 @@ export interface ReviewItem {
   second_opinion?: SecondOpinion | null;
 }
 
+/** The control that made a decision; stored on the review to see which controls earn their place. */
+export const DECISION_VIA = ['button', 'key', 'suggestion_key', 'section_all', 'section_agreed', 'group', 'zone_agreed', 'all_agreed'] as const;
+export type DecisionVia = typeof DECISION_VIA[number];
+
 export interface ReviewDecision {
   assessmentId: string;
+  via?: DecisionVia;
   disposition: Handling;
   kind: ReviewKind;
   finalDisposition?: Handling;
