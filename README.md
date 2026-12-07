@@ -53,7 +53,10 @@ bun run dev            # http://localhost:4873
    consent screen avoids the weekly expiry.
 3. Create **Web application** credentials with the redirect URI
    `http://localhost:4873/auth/callback`.
-4. Copy the client ID and secret to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+4. Choose **Download JSON** when the client is created, then run
+   `bun run scripts/set-oauth-client.ts <downloaded file>`. It writes
+   `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` into `.env` (backing up the old
+   file), keeps the JSON in `~/.config/mailward/` and prints no secrets.
 
 **TypeSafe.** Create a key at [console.typesafe.ai](https://console.typesafe.ai),
 add some credit, and set it as `TYPESAFE_API_KEY`.
