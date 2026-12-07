@@ -47,8 +47,10 @@ bun run dev            # http://localhost:4873
    and enable the **Gmail API**.
 2. Configure the OAuth consent screen. While the app is in **Testing** status,
    add your own address under **Test users**. Google expires refresh tokens for
-   testing apps after about a week. When that happens, Mailward shows a
-   **Reauthorize** button.
+   testing apps after about a week. When that happens, Mailward goes straight to
+   Google's sign-in for that account and checks your mail once you are back.
+   If the project belongs to a Google Workspace organization, an **Internal**
+   consent screen avoids the weekly expiry.
 3. Create **Web application** credentials with the redirect URI
    `http://localhost:4873/auth/callback`.
 4. Copy the client ID and secret to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
@@ -103,8 +105,15 @@ model to list your commitments. Only the short paraphrases are stored.
 
 ## Daily use
 
-1. **Check for new mail.** Mailward scans unread inbox threads from the last 30 days.
-2. **Review.** A ring marks the proposal and a filled button marks your choice.
+1. **Open Mailward.** Opening the page checks for new mail when the last check
+   is more than 15 minutes old, scanning unread inbox threads from the last 30
+   days. Use **Check for new mail** later in a long session.
+2. **Review.** The page has two parts. **Needs you** holds Needs action, Needs a
+   decision and Worth checking out, with room to read. **Clear out** holds Show
+   before clearing, Archive and Trash, mail that only needs a scan for
+   exceptions. **Accept N agreed** marks every settled proposal at once and moves
+   you to the first row still undecided.
+   A ring marks the proposal and a filled button marks your choice.
    A dashed ring marks a tentative suggestion on a row Jev couldn't decide.
    Section buttons accept all remaining proposals in that section.
    With an OpenAI key, Luna can add its own choice to eligible rows after the
@@ -121,6 +130,8 @@ model to list your commitments. Only the short paraphrases are stored.
 |---|---|
 | `j` / `k` | Next / previous row |
 | `y` | Accept the proposal |
+| `a` | Accept every agreed proposal |
+| `n` | Next undecided row |
 | `t` `e` `#` `l` `d` | TODO, Archive, Trash, Leave, Done |
 | `o` | Open the row |
 | `?` | All shortcuts |

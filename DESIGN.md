@@ -117,6 +117,20 @@ and requires explicit final handling. A different disposition is instance
 feedback; optional chips and notes add context. Completion is distinct from a
 classifier correction. Leave records review without a fabricated Gmail action.
 
+The page has two zones. **Needs you** (Needs action, Needs a decision, Worth
+checking out) shows a subject and a two-line preview per row; **Clear out**
+(Show before clearing, Archive, Trash) keeps dense single-line rows. Each zone and
+the apply bar offer **Accept N agreed**, the union of the sections' agreed bulk
+choices (`bulkChoiceOf(row, true)`).
+
+Opening the page starts a check when the newest run is not completed or is more
+than 15 minutes old (`src/lib/v3/startup.ts`); the first check of an account
+stays explicit. Unapplied drafts carry over to unchanged threads. Fixture
+accounts (placeholder tokens) never check on their own. `startAssessment`
+refreshes an expired access token before recording a run, so a revoked grant
+returns `reauth_required` at once and the page goes straight to Google with a
+`login_hint`; automatic redirects back off for three minutes.
+
 Draft choices persist locally across reloads. **Apply** submits the reviewed set.
 The service validates account/run membership, duplicate decisions, prior reviews,
 current unread message IDs, and show-before-clearing acknowledgement before

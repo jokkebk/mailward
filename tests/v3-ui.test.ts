@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Assessment, Category, ReviewItem } from '../src/lib/types/v3';
+import { AUTO_CHECK_AFTER_MS, autoCheckDue, mayRedirectForAuth, REAUTH_BACKOFF_MS } from '../src/lib/v3/startup';
 import { buildSections, decide, formatWhen, kindFor, needsSeen, parseSender, snippet, suggestionOf, tier } from '../src/lib/v3/review';
 
 const choice = <T extends string>(value: T, options: T[], p?: Partial<Record<T, number>>) => ({
@@ -109,5 +110,25 @@ describe('single review page model', () => {
     expect(formatWhen(new Date(2026, 8, 29, 9, 5).getTime(), now)).toBe('Yesterday');
     expect(formatWhen(new Date(2026, 8, 27, 9, 5).getTime(), now)).toBe('Sun');
     expect(formatWhen(new Date(2026, 7, 3).getTime(), now)).toBe('3 Aug');
+  });
+});
+
+describe('opening the review page', () => {
+  const now = 1_800_000_000_000;
+  test('checks for new mail when the newest check is stale, failed or signed out', () => {
+    expect(autoCheckDue({ status: 'completed', started_at: now - AUTO_CHECK_AFTER_MS }, now)).toBe(true);
+    expect(autoCheckDue({ status: 'completed', started_at: now - 60_000 }, now)).toBe(false);
+    expect(autoCheckDue({ status: 'reauth_required', started_at: now - 60_000 }, now)).toBe(true);
+    expect(autoCheckDue({ status: 'failed', started_at: now - 60_000 }, now)).toBe(true);
+  });
+  test('leaves the first check and a live run alone, but restarts a run its server lost', () => {
+    expect(autoCheckDue(null, now)).toBe(false);
+    expect(autoCheckDue({ status: 'running', started_at: now - 60_000 }, now)).toBe(false);
+    expect(autoCheckDue({ status: 'running', started_at: now - 11 * 60_000 }, now)).toBe(true);
+  });
+  test('automatic sign-in redirects back off so a refused consent cannot loop', () => {
+    expect(mayRedirectForAuth(null, now)).toBe(true);
+    expect(mayRedirectForAuth(now - 30_000, now)).toBe(false);
+    expect(mayRedirectForAuth(now - REAUTH_BACKOFF_MS - 1, now)).toBe(true);
   });
 });
