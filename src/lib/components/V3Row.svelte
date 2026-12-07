@@ -9,7 +9,7 @@
 
   let { item, section, accountId, draft, focused = false, expanded = false, roomy = false, onToggle, onChoose, onPatch, onUndo, onFocus, onTrack }: {
     item: ReviewItem;
-    /** Mail that needs reading: subject over a two-line preview instead of one dense line. */
+    /** Mail that needs reading: subject over a one-line preview instead of one dense line. */
     roomy?: boolean;
     /** Null for an already-reviewed receipt row. */
     section: SectionKey | null;
@@ -222,11 +222,11 @@
     font-size: 13px;
   }
   .line:hover { background: var(--row-hover); }
-  .roomy .line { min-height: 58px; padding-block: .45rem; align-items: start; }
+  .roomy .line { min-height: 0; padding-block: .3rem; align-items: start; }
   .roomy .line > :not(.what) { align-self: center; }
-  .roomy .what { flex-direction: column; align-items: stretch; gap: .15rem; white-space: normal; }
-  .roomy .subject { font-size: 14px; font-weight: 620; white-space: nowrap; }
-  .roomy .snip { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; font-size: 12.5px; line-height: 1.4; }
+  .roomy .what { flex-direction: column; align-items: stretch; gap: 0; }
+  .roomy .subject { font-size: 13.5px; font-weight: 620; }
+  .roomy .snip { font-size: 12.5px; line-height: 1.4; }
   .roomy .name { font-weight: 650; }
 
   .signal { display: flex; align-items: flex-end; gap: 1.5px; height: 10px; }

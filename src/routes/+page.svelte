@@ -586,28 +586,29 @@
   .done { --zone: var(--ink-4); }
 
   /* Overview: the review's shape in one strip, widths proportional to mail. */
-  .overview { display: flex; gap: 1rem; margin: .2rem 0 1.1rem; }
-  .ozone { display: flex; flex-direction: column; gap: .3rem; min-width: max-content; flex-basis: 0; }
+  .overview { display: flex; gap: .8rem; margin: 0 0 .8rem; }
+  .ozone { display: flex; flex-direction: column; gap: .2rem; min-width: max-content; flex-basis: 0; }
   .ozone.done { flex: 0 0 auto; }
-  .olabel { font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
+  .olabel { font-size: 10.5px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
   .osegs { display: flex; gap: 4px; }
-  .seg { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; flex-basis: auto; min-width: max-content; height: 58px; padding: 0 .8rem 4px;
+  .seg { position: relative; display: flex; align-items: baseline; justify-content: flex-start; gap: .45rem; flex-basis: auto; min-width: max-content; height: 36px; padding: 8px .75rem 0;
     border: 0; border-radius: 9px; background: color-mix(in srgb, var(--sec) 13%, var(--surface)); color: color-mix(in srgb, var(--sec) 75%, var(--ink)); font: inherit; text-align: left; cursor: pointer; overflow: hidden; transition: background .15s; }
   .seg:hover { background: color-mix(in srgb, var(--sec) 22%, var(--surface)); }
-  .seg .sn { font-size: 21px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .seg .sn { font-size: 17px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .seg .st { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; }
-  .seg .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: color-mix(in srgb, var(--sec) 25%, transparent); }
+  .seg .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--sec) 25%, transparent); }
   .seg .fill { display: block; height: 100%; background: var(--sec); transition: width .2s; }
   .seg.complete { background: var(--sec); color: #fff; }
   .seg.complete .bar { background: transparent; }
   .seg.reviewed { padding-inline: 1rem; }
 
   /* Zones and section cards. */
-  .zone { margin: 0 0 1.6rem; }
-  .zonehead { display: flex; align-items: baseline; gap: .6rem; margin: 0 0 .6rem; padding: 0 .1rem .45rem; border-bottom: 2px solid var(--zone); flex-wrap: wrap; }
-  .zonehead h2 { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -.015em; color: var(--ink); }
-  .zonehead .zn { font-size: 21px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .zonehead .zhint { color: var(--ink-3); font-size: 13px; }
+  .zone { margin: 0 0 1.1rem; }
+  .zonehead { display: flex; align-items: center; gap: .55rem; margin: 0 0 .45rem; padding: 0 .1rem .3rem; border-bottom: 2px solid var(--zone); flex-wrap: wrap; }
+  .zonehead h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.015em; color: var(--ink); }
+  .zonehead .zn { font-size: 17px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .zonehead .zhint { color: var(--ink-3); font-size: 12.5px; }
+  .zonehead .btn { height: 26px; }
   .zonehead .btn { align-self: center; }
   .zonehead .progress { font-size: 12.5px; }
   .zaccept { border-color: var(--zone); color: var(--zone); }
@@ -620,22 +621,22 @@
   .welcome p { max-width: 60ch; margin: 0 0 1.1rem; line-height: 1.55; color: var(--ink-2); }
   .ctas { display: flex; align-items: center; gap: .6rem; }
 
-  .section { margin: 0 0 .9rem; border: 1px solid color-mix(in srgb, var(--sec) 22%, var(--line)); border-left: 6px solid var(--sec); border-radius: 10px; background: var(--surface); overflow: clip;
+  .section { margin: 0 0 .55rem; border: 1px solid color-mix(in srgb, var(--sec) 22%, var(--line)); border-left: 6px solid var(--sec); border-radius: 10px; background: var(--surface); overflow: clip;
     box-shadow: 0 1px 2px rgb(24 32 44 / 5%); }
   .band {
     position: sticky; top: 0; z-index: 5;
     display: flex; align-items: center; gap: .6rem;
-    min-height: 48px; padding: 0 .7rem 0 .9rem;
+    min-height: 36px; padding: 0 .6rem 0 .8rem;
     background: color-mix(in srgb, var(--sec) 11%, var(--surface));
     border-bottom: 1px solid color-mix(in srgb, var(--sec) 20%, var(--line));
   }
-  .band h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -.01em; color: color-mix(in srgb, var(--sec) 70%, var(--ink)); white-space: nowrap; }
+  .band h3 { margin: 0; font-size: 14.5px; font-weight: 750; letter-spacing: -.01em; color: color-mix(in srgb, var(--sec) 70%, var(--ink)); white-space: nowrap; }
   .band .n { min-width: 1.6em; padding: 1px 7px; border-radius: 999px; background: var(--sec); color: #fff; font-size: 12px; font-weight: 750; text-align: center; font-variant-numeric: tabular-nums; }
   .band .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--sec) 35%, var(--ink-3)); font-size: 12.5px; }
   .section :global(.row:first-of-type) { border-top: 0; }
   .progress { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .section.complete .band .progress { color: var(--sec); font-weight: 700; }
-  .bulk, .minibulk { --c: var(--ink-2); flex-shrink: 0; height: 28px; padding: 0 .75rem; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 7px; background: var(--surface); color: var(--c); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+  .bulk, .minibulk { --c: var(--ink-2); flex-shrink: 0; height: 25px; padding: 0 .75rem; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 7px; background: var(--surface); color: var(--c); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; white-space: nowrap; }
   .bulk:hover, .minibulk:hover { background: var(--c); border-color: var(--c); color: #fff; }
   .bulk.label_todo, .minibulk.label_todo { --c: var(--todo); } .bulk.agreed { --c: var(--ink); } .bulk.archive, .minibulk.archive { --c: var(--archive); } .bulk.trash, .minibulk.trash { --c: var(--trash); }
   .minibulk { height: 22px; padding: 0 .55rem; font-size: 11.5px; }
@@ -644,7 +645,7 @@
   .band + .group { border-top: 0; }
   .group.look { background: var(--warn-bg); }
   .group.look .gtitle, .group.look .gicon { color: var(--warn); }
-  .grouphead { display: flex; align-items: center; gap: .45rem; flex: 1; min-width: 0; height: 34px; padding: 0 0 0 .75rem; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .grouphead { display: flex; align-items: center; gap: .45rem; flex: 1; min-width: 0; height: 28px; padding: 0 0 0 .75rem; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
   .grouphead:hover .gtitle { color: var(--ink); }
   .chev { display: flex; width: 12px; color: var(--ink-4); transform: rotate(90deg); transition: transform .15s; }
   .shut .chev { transform: none; }

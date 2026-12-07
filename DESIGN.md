@@ -118,7 +118,7 @@ feedback; optional chips and notes add context. Completion is distinct from a
 classifier correction. Leave records review without a fabricated Gmail action.
 
 The page has two zones. **Needs you** (Needs action, Needs a decision, Worth
-checking out) shows a subject and a two-line preview per row; **Clear out**
+checking out) shows a subject over a one-line preview; **Clear out**
 (Show before clearing, Archive, Trash) keeps dense single-line rows. Each zone and
 the apply bar offer **Accept N agreed**, the union of the sections' agreed bulk
 choices (`bulkChoiceOf(row, true)`).
